@@ -1,0 +1,1 @@
+BOOT_IMAGE=/vmlinuz-6.8.0-149-generic root=/dev/mapper/vgubuntu-root ro quiet splash

@@ -1,0 +1,358 @@
+# SysTrail
+
+**A professional Linux system tray monitor.** SysTrail draws live mini graphs of your system
+metrics directly in the system tray, opens a Grafana-like dashboard, maps the hardware and the
+operating system, follows the kernel log and syslog in real time, and raises threshold alerts as
+desktop notifications, soft beeps or synthesized speech (Piper, Kokoro or espeak-ng).
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey)
+
+---
+
+## Table of contents
+
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Supported platforms](#supported-platforms)
+- [Quick start](#quick-start)
+- [Installation](#installation)
+- [Uninstallation](#uninstallation)
+- [Configuration](#configuration)
+- [Command-line usage](#command-line-usage)
+- [Text-to-speech setup](#text-to-speech-setup)
+- [Temperature and power monitoring](#temperature-and-power-monitoring)
+- [Desktop applets](#desktop-applets)
+- [Development](#development)
+- [Architecture documentation](#architecture-documentation)
+- [License](#license)
+
+## Features
+
+- **Metrics in the tray itself**: each tray icon is a live mini panel (time series with area
+  fill, level bar, gauge or value), one or two series per icon (disk read/write, network in/out,
+  CPU/GPU temperature), with the threshold line and blinking on alert.
+- **46 metrics** in 10 families, each one individually enabled or disabled, with its own color
+  and threshold:
+
+  | Family | Metrics |
+  |---|---|
+  | CPU | usage, I/O wait, steal, frequency, temperature, load 1/5/15, throttling, context switches, interrupts |
+  | GPU | usage, memory, temperature, power (NVIDIA, AMD, Intel) |
+  | Memory | usage, available, swap, dirty pages |
+  | Disk I/O | read, write, IOPS, busy time |
+  | Network | in, out, errors and drops, TCP connections |
+  | Filesystems | usage and inode usage of the fullest local filesystem |
+  | Pressure (PSI) | CPU, memory, I/O stall time |
+  | Sensors | highest temperature, drive temperature, fan speed |
+  | Power | battery level, battery draw, CPU package power (RAPL), platform power, total power, energy |
+  | System | processes, threads, zombies, open files, uptime |
+
+- **Grafana-like dashboard**: grid of time series, gauges, stat and bar gauge panels,
+  configurable at any time from the settings dialog (changes apply live, no restart).
+- **Hardware and OS map**: CPU, memory, motherboard/BIOS, GPUs, disks, network interfaces,
+  USB/PCI devices, distribution, kernel, desktop and display server; export as text, JSON,
+  Markdown or HTML.
+- **Real-time logs**: kernel log and syslog from journald, `/var/log/{syslog,messages,kern.log}`
+  or `/dev/kmsg`, with priority filtering.
+- **Threshold alerts** per metric (above/below, duration, hysteresis, cooldown, custom message),
+  each with its own outputs:
+  - desktop notification with a message,
+  - soft beep (sine tone with fade in/out, can be disabled),
+  - voice with **Kokoro** or **Piper** neural TTS (offline), espeak-ng as a fallback.
+- **11 languages**: English (default), Français, Deutsch, Nederlands, Español, Português,
+  Bahasa Indonesia, 繁體中文, 日本語, Русский, 한국어.
+- **Robust**: standard library only for collection, typed and validated configuration, atomic
+  writes, graceful degradation when a sensor or tool is missing, hundreds of unit tests.
+
+## Screenshots
+
+Screenshots live in [`docs/assets/screenshots`](docs/assets/screenshots/):
+
+| View | File |
+|---|---|
+| Tray indicators (GNOME, KDE, XFCE) | `docs/assets/screenshots/tray.png` |
+| Dashboard | `docs/assets/screenshots/dashboard.png` |
+| Settings: metrics, colors, thresholds | `docs/assets/screenshots/settings.png` |
+| Hardware and OS inventory | `docs/assets/screenshots/inventory.png` |
+| Kernel log and syslog viewer | `docs/assets/screenshots/logs.png` |
+| Setup wizard | `docs/assets/screenshots/wizard.png` |
+
+## Supported platforms
+
+### Distributions
+
+| Distribution | Versions tested | Package manager | Qt binding installed |
+|---|---|---|---|
+| Debian | 12, 13 | apt | `python3-pyqt5` (12), `python3-pyside6.*` (13+) |
+| Ubuntu (and derivatives: Pop!_OS, Zorin, elementary) | 22.04, 24.04 | apt | `python3-pyqt5` (22.04), `python3-pyside6.*` (24.04+) |
+| Linux Mint | 21, 22 | apt | `python3-pyqt5` (21), `python3-pyside6.*` (22+) |
+| Fedora | 39, 40, 41 | dnf | `python3-pyside6` |
+| RHEL, Rocky Linux, AlmaLinux, CentOS Stream | 8, 9 | dnf (+ EPEL) | `python3-qt5` from EPEL, or PySide6 from PyPI |
+| Gentoo | rolling | emerge | `dev-python/pyqt5` |
+
+Other distributions work with a manual installation (`pip install .` and a Qt binding); the
+installer accepts `--distro ID` to treat a compatible distribution as a supported one.
+
+### Desktop environments
+
+| Desktop | Tray icons | Extra applet installed by `install.sh` |
+|---|---|---|
+| GNOME 40+ | via the AppIndicator extension (installed and enabled) | GNOME Shell extension `systrail@systrail.local` (ES modules for 45-49, legacy for 40-44) |
+| KDE Plasma 6 | native (StatusNotifierItem) | Plasma widget `org.systrail.monitor` |
+| KDE Plasma 5 | native (StatusNotifierItem) | none: the widget needs Plasma 6, the installer skips it with a message |
+| XFCE 4.16+ | native | Generic Monitor (genmon) script `systrail-genmon` |
+| LXDE | native (lxpanel system tray) | none needed |
+| Cinnamon, MATE, LXQt, Budgie | native | none |
+
+### Display servers
+
+| Display server | Status |
+|---|---|
+| X11 (Xorg) | supported (XEmbed and StatusNotifierItem trays) |
+| Wayland (GNOME/Mutter, KWin, wlroots with a SNI tray such as Waybar) | supported (StatusNotifierItem) |
+| XWayland | supported |
+
+## Quick start
+
+```bash
+git clone <repository-url> systrail-linux
+cd systrail-linux
+./install.sh            # detects your system, asks a few questions, installs and starts SysTrail
+```
+
+Unattended installation with your own indicators and colors:
+
+```bash
+./install.sh --non-interactive --no-voices \
+    --metrics cpu,memory,network,temperature,power \
+    --colors cpu=#3b82f6,memory=orange,temperature=red
+```
+
+## Installation
+
+`install.sh` performs, in order (every step can be skipped, see `./install.sh --help`):
+
+1. **Detection** of the distribution (`/etc/os-release` `ID` and `ID_LIKE`), the desktop
+   environment (`XDG_CURRENT_DESKTOP`) and the display server (`XDG_SESSION_TYPE`), with a
+   summary. Unsupported distributions are refused politely (override with `--distro`).
+2. **Distribution packages** (listed first, installed with `sudo` after confirmation): Python 3
+   and venv, a Qt binding, libnotify tools, audio players, espeak-ng, pciutils, usbutils,
+   iproute2, and the desktop-specific package (AppIndicator extension on GNOME, genmon plugin on
+   XFCE). On RHEL-like systems, EPEL can be enabled (CRB/PowerTools too) or Qt is taken from
+   PyPI. Only packages that were *not* installed before are recorded for the uninstaller.
+3. **Sensor access** (optional, default *no*): read access to the RAPL energy counters for the
+   CPU power metrics, and the `drivetemp` module for SATA drive temperatures (see
+   [Temperature and power monitoring](#temperature-and-power-monitoring)).
+4. **Application** in user space: virtual environment `~/.local/share/systrail/venv`
+   (`--system-site-packages`, so the distribution's Qt is used), `pip install` of the project,
+   Qt binding check (PySide6-Essentials from PyPI as a fallback), `~/.local/bin/systrail`,
+   application launcher, icon and manual page.
+5. **Desktop applet** for the detected desktop (see [Desktop applets](#desktop-applets)).
+6. **Voices** (optional): Piper with a voice for your language, and/or Kokoro.
+7. **Setup wizard**: language, tray indicators, colors, alert outputs.
+8. **Autostart** at login (`~/.config/autostart/systrail.desktop`, default *yes*), or a
+   systemd user unit with `--systemd`.
+9. **Start now** (default *yes*), detached, logging to `~/.local/state/systrail/systrail.log`.
+
+Main options:
+
+| Option | Effect |
+|---|---|
+| `-n`, `--dry-run` | print every action without executing anything (no sudo, pip or network) |
+| `-y`, `--yes` | accept every default answer |
+| `--non-interactive` | no question at all (implies `--yes`), non-interactive wizard |
+| `--metrics LIST`, `--colors LIST`, `--language CODE` | wizard answers for unattended installs |
+| `--no-packages`, `--no-applet`, `--no-voices` | skip a step |
+| `--piper`, `--kokoro` | install the voices without asking |
+| `--rapl-access`, `--drivetemp` | grant sensor access without asking (see below) |
+| `--autostart` / `--no-autostart`, `--systemd` | login startup |
+| `--start` / `--no-start` | start at the end |
+| `--prefix DIR` | installation prefix (default `~/.local`) |
+| `--system` | system-wide install under `/usr/local` (files written with sudo; configuration, voices and autostart stay per user) |
+
+Every action is recorded in the **install manifest** `~/.local/share/systrail/install-manifest`
+(`~/.local/share/systrail/install-manifest-system` for `--system`), one `kind:argument` per line:
+
+```text
+# SysTrail install manifest v1
+# mode: user prefix=/home/alice/.local
+pkg:apt:espeak-ng
+venv:/home/alice/.local/share/systrail/venv
+file:/home/alice/.local/bin/systrail
+gnome-ext:systrail@systrail.local
+autostart:/home/alice/.config/autostart/systrail.desktop
+udev:/etc/udev/rules.d/70-systrail-rapl.rules
+```
+
+Alternative build systems: `make install` (delegates to `install.sh`) and CMake (packaging):
+
+```bash
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr/local -DPython3_EXECUTABLE=/usr/bin/python3
+cmake --build build && ctest --test-dir build --output-on-failure
+sudo cmake --install build        # sources + launcher; -DSYSTRAIL_USE_PIP=ON to use pip --prefix
+```
+
+## Uninstallation
+
+```bash
+./uninstall.sh              # asks before deleting your configuration and packages
+./uninstall.sh --dry-run    # show what would be removed
+./uninstall.sh --yes --purge --remove-packages   # remove everything, including packages
+```
+
+The uninstaller reads the manifest (or cleans the default paths when there is none), stops the
+running instance, disables and removes the GNOME extension, the Plasma widget and the genmon
+script, removes the autostart entry or systemd unit, the launcher, icon, wrapper, virtual
+environment, voices and state, reverts the sensor access (udev rule, group membership, group,
+`modules-load.d` entry), then asks:
+
+- whether to delete `~/.config/systrail` (default *no*; `--purge` or `--keep-config`),
+- whether to remove the distribution packages added by the installer (default *no*;
+  `--remove-packages`). Packages that were already installed are never removed.
+
+Running it twice is harmless.
+
+## Configuration
+
+The configuration is a JSON file, `~/.config/systrail/config.json` (`$SYSTRAIL_CONFIG` or
+`--config` to use another one). It is validated on load: unknown keys are ignored and invalid
+values fall back to their defaults with a warning, so a hand-edited file never prevents SysTrail
+from starting. Everything can be changed **at any time** from the tray menu (*Settings*) or the
+command line; the running tray applies changes immediately.
+
+| Section | Content |
+|---|---|
+| `metrics.<key>` | `enabled`, `color` (`#rrggbb`), `threshold` (`enabled`, `comparator` `>`/`<`, `value`, `duration_s`, `cooldown_s`, `hysteresis`, `message`, `actions` {`notify`, `beep`, `voice`}) |
+| `tray` | `indicators` (id, label, 1-2 metrics, style `graph`/`bar`/`gauge`/`text`), icon size, time window |
+| `dashboard` | panels (`timeseries`, `gauge`, `stat`, `bargauge`), columns, time range |
+| `notifications`, `beep`, `voice` | alert outputs (urgency, tone frequency/volume, TTS engine and voice files) |
+| `logs` | kernel/syslog sources, files, minimum priority, backlog |
+| `language`, `theme`, `interval_s` | general settings |
+
+```bash
+systrail config show
+systrail config set metrics.cpu.temperature.threshold.value 85
+systrail config set beep.enabled false
+systrail wizard                      # interactive setup at any time
+```
+
+## Command-line usage
+
+```text
+systrail [run|dashboard|settings|inventory|metrics|logs|config|wizard|doctor] [options]
+```
+
+| Command | Description |
+|---|---|
+| `run` (default) | start the system tray |
+| `dashboard` | open the dashboard window (in the running instance if any) |
+| `settings` | open the settings dialog (in the running instance if any) |
+| `inventory` | print or export the hardware/OS map (`-f text\|json\|markdown\|html`, `-o FILE`); `--window` opens the inventory window instead |
+| `metrics` | print the current metrics once, or continuously with `-w` (`--json`, metric keys) |
+| `logs` | print the kernel log and syslog, `-f` to follow; `--window` opens the log viewer window instead |
+| `config` | show, get, set or reset settings; a running tray applies the change at once (file watcher and `reload-config` message) |
+| `wizard` | interactive setup; `--non-interactive --metrics ... --colors ... --language ...` |
+| `doctor` | diagnose the environment (Qt binding, tray support, sensors, TTS engines) |
+
+Global options: `--config FILE`, `--lang CODE` (for this session only, including the tray started
+by `run`; the saved language is unchanged), `-v`/`-vv`, `--version`. Exit codes: 0 success,
+1 runtime error, 2 usage error, 130 interrupted.
+
+## Text-to-speech setup
+
+Voice alerts use the first available engine (`voice.engine = "auto"`): Piper, then Kokoro, then
+espeak-ng. All engines run **offline**.
+
+| Engine | Installed by | Files |
+|---|---|---|
+| Piper | `./install.sh --piper` (`pip install piper-tts` in the venv) | `~/.local/share/systrail/voices/piper/<voice>.onnx` + `.onnx.json` from [rhasspy/piper-voices](https://huggingface.co/rhasspy/piper-voices) |
+| Kokoro | `./install.sh --kokoro` (`pip install kokoro-onnx soundfile`, ~330 MB) | `~/.local/share/systrail/voices/kokoro/kokoro-v1.0.onnx`, `voices-v1.0.bin` from the [kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases) |
+| espeak-ng | distribution package | none |
+
+Piper voice selected for each language (downloads are verified: SHA-256 from Hugging Face when
+advertised, non-empty files, valid JSON configuration):
+
+| Language | Piper voice | Notes |
+|---|---|---|
+| English | `en_US-lessac-medium` | |
+| Français | `fr_FR-siwis-medium` | |
+| Deutsch | `de_DE-thorsten-medium` | |
+| Nederlands | `nl_NL-mls-medium` | |
+| Español | `es_ES-davefx-medium` | |
+| Português | `pt_BR-faber-medium` | |
+| 繁體中文 | `zh_CN-huayan-medium` | Mandarin voice (Piper has no Taiwanese voice) |
+| Русский | `ru_RU-irina-medium` | |
+| Bahasa Indonesia, 日本語, 한국어 | none | Kokoro (Japanese) or espeak-ng |
+
+Test the outputs from *Settings > Alerts* (test buttons) or `systrail doctor`.
+
+## Temperature and power monitoring
+
+- **Temperatures** are read directly from hwmon and thermal zones (CPU package, GPUs, NVMe,
+  chipset, fans); no `lm-sensors` is needed. SATA/SAS drives need the `drivetemp` kernel
+  module: `./install.sh --drivetemp` loads it and persists it in
+  `/etc/modules-load.d/systrail-drivetemp.conf`.
+- **Power**: battery draw, GPU power (NVIDIA/AMD), and CPU package/DRAM power from the RAPL
+  energy counters. Since the PLATYPUS fix (CVE-2020-8694/8695), `energy_uj` is readable by root
+  only. `./install.sh --rapl-access` creates the `systrail` group, adds you to it and installs
+  `/etc/udev/rules.d/70-systrail-rapl.rules`, which makes the counters group-readable (effective
+  at the next login).
+
+  > **Security note**: fine-grained energy readings can leak information through a power side
+  > channel. Granting access is acceptable on a single-user workstation; it is not recommended
+  > on shared, multi-user or multi-tenant hosts.
+
+## Desktop applets
+
+| Desktop | Applet | Manual installation |
+|---|---|---|
+| GNOME 45-49 | `systrail/applets/gnome/systrail@systrail.local` | copy to `~/.local/share/gnome-shell/extensions/`, `gnome-extensions enable systrail@systrail.local`, log out/in on Wayland |
+| GNOME 40-44 | `systrail/applets/gnome/legacy/systrail@systrail.local` | same as above |
+| KDE Plasma 6 | `systrail/applets/kde/org.systrail.monitor` | `kpackagetool6 --type Plasma/Applet --install <dir>`, then *Add Widgets... > SysTrail* (Plasma 5 is not supported by the widget; use the tray icons) |
+| XFCE | `systrail/applets/xfce/systrail-genmon` | *Panel > Add New Items... > Generic Monitor*, command `~/.local/bin/systrail-genmon`, period 2 s |
+
+The applets read the live state file `$XDG_RUNTIME_DIR/systrail/state.json` written by the
+running tray, so they cost nothing when SysTrail is not running.
+
+## Development
+
+```bash
+make help          # list the targets
+make test          # unit tests (pytest), PYTEST_ARGS="-k wizard -vv"
+make coverage      # coverage report in htmlcov/
+make lint          # compileall, pyflakes, bash -n, shellcheck
+make run           # start the tray from the source tree
+make dry-run       # what install.sh would do on this machine
+make docs          # build docs/SysTrail-Architecture.pdf
+make dist          # sdist / wheel
+```
+
+Requirements for development: Python >= 3.9, pytest, a Qt binding (PySide6, PyQt6 or PyQt5)
+for the UI tests (they are skipped otherwise), and optionally shellcheck. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules.
+
+## Architecture documentation
+
+The architecture (layers, components, class diagrams, sequence diagrams, threading model,
+data flows) is documented in [`docs/`](docs/) as Markdown with Mermaid diagrams, and assembled
+into **[`docs/SysTrail-Architecture.pdf`](docs/SysTrail-Architecture.pdf)** by
+`python3 tools/md2pdf.py` (`make docs`). Start with the [index](docs/00-index.md).
+
+| Chapter | Content |
+|---|---|
+| [01 Overview](docs/01-overview.md) | Goals, features, requirements traceability |
+| [02 Architecture](docs/02-architecture.md) | Layers, components, deployment, threading model |
+| [03 Class diagrams](docs/03-class-diagrams.md) · [04 Sequence diagrams](docs/04-sequence-diagrams.md) · [05 State machines](docs/05-state-machines.md) · [06 Design patterns](docs/06-design-patterns.md) | Detailed design |
+| [07 Metrics](docs/07-metrics-reference.md) · [08 Alerting](docs/08-alerting.md) · [09 Logs](docs/09-logs.md) · [10 Inventory](docs/10-inventory.md) | Subsystems |
+| [11 User interface](docs/11-user-interface.md) · [12 Desktop integration](docs/12-desktop-integration.md) · [13 Configuration](docs/13-configuration-reference.md) · [14 Internationalization](docs/14-internationalization.md) | User-facing parts |
+| [15 Installation](docs/15-installation-and-packaging.md) · [16 Testing](docs/16-testing.md) · [17 Robustness](docs/17-error-handling-and-robustness.md) · [90 Glossary](docs/90-glossary.md) | Operations and quality |
+
+Helper scripts: `tools/gen_doc_tables.py` regenerates the metric and configuration tables from
+the code (`--check` for CI), `tools/screenshots.py` renders the screenshots off screen, and
+`tools/check_links.py` verifies every relative link and anchor.
+
+## License
+
+SysTrail is released under the [MIT License](LICENSE).

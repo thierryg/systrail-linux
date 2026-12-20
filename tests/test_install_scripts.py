@@ -1,0 +1,952 @@
+"""Tests of install.sh, uninstall.sh and their shell library (scripts/lib/*.sh).
+
+The installer always runs with ``--dry-run`` here, in a fake ``$HOME``, with a directory of fake
+commands first in ``PATH``: every state-changing tool (sudo, pip, curl, apt-get, dnf, emerge,
+gnome-extensions, kpackagetool, systemctl, udevadm...) is replaced by a stub that records its
+invocation. The tests check the planned actions printed by the script and that nothing was
+actually executed or written. The uninstaller is also run for real inside the fake ``$HOME``
+(its destructive commands are stubs too) to check removal and idempotence.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+INSTALL = ROOT / "install.sh"
+UNINSTALL = ROOT / "uninstall.sh"
+LIB = ROOT / "scripts" / "lib"
+FIXTURES = ROOT / "tests" / "fixtures" / "install"
+OS_RELEASE = FIXTURES / "os-release"
+APPLETS = FIXTURES / "applets"
+SCRIPTS = [INSTALL, UNINSTALL] + sorted(LIB.glob("*.sh"))
+
+#: Commands that change the system; a dry run must never execute any of them.
+MUTATING = ["sudo", "pip", "pip3", "curl", "wget", "apt-get", "apt", "dnf", "yum", "emerge",
+            "gnome-extensions", "gsettings", "kpackagetool5", "kpackagetool6", "systemctl",
+            "udevadm", "groupadd", "groupdel", "usermod", "gpasswd", "modprobe", "pkill",
+            "setsid", "nohup", "update-desktop-database", "gtk-update-icon-cache",
+            "subscription-manager"]
+
+BASH = shutil.which("bash")
+pytestmark = pytest.mark.skipif(BASH is None, reason="bash is required")
+
+
+# --- harness ---------------------------------------------------------------------------------------
+class Env:
+    """A fake home, a fake root and a directory of recording stub commands."""
+
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
+        self.home = tmp / "home"
+        self.root = tmp / "root"
+        self.bin = tmp / "bin"
+        self.calls = tmp / "calls.log"
+        for d in (self.home, self.root, self.bin):
+            d.mkdir()
+        for name in MUTATING:
+            self._stub(name, f'echo "{name} $*" >> "{self.calls}"\nexit 0\n')
+        self._stub("gnome-shell", 'echo "GNOME Shell ${FAKE_GNOME_VERSION:-46.0}"\n')
+
+    def _stub(self, name: str, body: str) -> None:
+        path = self.bin / name
+        path.write_text("#!/bin/sh\n" + body)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    def environ(self, distro: Optional[str] = "debian-12", desktop: str = "GNOME",
+                installed: Optional[str] = "", extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+        env = {
+            "HOME": str(self.home),
+            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "LANG": "C.UTF-8",
+            "TERM": "dumb",
+            "SYSTRAIL_ROOT": str(self.root),
+            "SYSTRAIL_APPLETS_DIR": str(APPLETS),
+            "XDG_CURRENT_DESKTOP": desktop,
+            "XDG_SESSION_TYPE": "x11",
+        }
+        if distro is not None:
+            env["SYSTRAIL_OS_RELEASE"] = str(OS_RELEASE / distro)
+        if installed is not None:
+            env["SYSTRAIL_INSTALLED_PACKAGES"] = installed
+        env.update(extra or {})
+        return env
+
+    def run(self, script: Path, args: Sequence[str], **kw) -> subprocess.CompletedProcess:
+        return subprocess.run([BASH, str(script), *args], env=self.environ(**kw),
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=60)
+
+    def install(self, *args: str, **kw) -> subprocess.CompletedProcess:
+        base = ["--dry-run", "--yes", "--non-interactive", "--no-voices"]
+        return self.run(INSTALL, base + list(args), **kw)
+
+    def recorded(self) -> List[str]:
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def home_files(self) -> List[Path]:
+        return [p for p in self.home.rglob("*")]
+
+
+@pytest.fixture
+def env(tmp_path) -> Env:
+    return Env(tmp_path)
+
+
+def dry_lines(result: subprocess.CompletedProcess) -> List[str]:
+    return [line[len("[dry-run] "):] for line in result.stdout.splitlines()
+            if line.startswith("[dry-run] ")]
+
+
+def manifest_lines(result: subprocess.CompletedProcess) -> List[str]:
+    return [line for line in dry_lines(result) if line.startswith("manifest += ")]
+
+
+def install_command(result: subprocess.CompletedProcess) -> str:
+    for line in dry_lines(result):
+        if line.startswith(("sudo apt-get install", "sudo dnf install -y python3",
+                            "sudo emerge")):
+            return line
+    raise AssertionError("no package installation planned:\n" + result.stdout)
+
+
+def assert_nothing_done(env: Env, result: subprocess.CompletedProcess) -> None:
+    assert env.recorded() == [], f"commands executed during a dry run: {env.recorded()}"
+    assert env.home_files() == [], f"files written during a dry run: {env.home_files()}"
+
+
+def bash_lib(snippet: str, env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
+    """Run a snippet after sourcing the shell library."""
+    script = (f"set -Eeuo pipefail; source '{LIB}/common.sh'; source '{LIB}/packages.sh'; "
+              f"source '{LIB}/voices.sh'; source '{LIB}/sensors.sh'; {snippet}")
+    full_env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "TERM": "dumb"}
+    full_env.update(env or {})
+    return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=full_env,
+                          timeout=30)
+
+
+# --- static checks ---------------------------------------------------------------------------------
+@pytest.mark.parametrize("script", SCRIPTS, ids=lambda p: p.name)
+def test_bash_syntax(script):
+    result = subprocess.run([BASH, "-n", str(script)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("script", [INSTALL, UNINSTALL], ids=lambda p: p.name)
+def test_scripts_are_executable_with_strict_mode(script):
+    assert os.access(script, os.X_OK)
+    text = script.read_text()
+    assert text.startswith("#!/usr/bin/env bash")
+    assert "set -Eeuo pipefail" in text
+    assert "trap " in text
+
+
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck not installed")
+def test_shellcheck_clean():
+    result = subprocess.run(["shellcheck", "-x", *map(str, SCRIPTS)], capture_output=True,
+                            text=True, cwd=ROOT)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+# --- command line ----------------------------------------------------------------------------------
+def test_install_help(env):
+    result = env.run(INSTALL, ["--help"])
+    assert result.returncode == 0
+    for option in ("--dry-run", "--yes", "--prefix", "--system", "--distro", "--no-voices",
+                   "--metrics", "--colors", "--autostart", "--start", "--rapl-access",
+                   "--drivetemp", "--non-interactive"):
+        assert option in result.stdout
+    assert env.recorded() == []
+
+
+def test_uninstall_help(env):
+    result = env.run(UNINSTALL, ["--help"])
+    assert result.returncode == 0
+    for option in ("--dry-run", "--yes", "--purge", "--keep-config", "--remove-packages"):
+        assert option in result.stdout
+
+
+@pytest.mark.parametrize("script", [INSTALL, UNINSTALL], ids=lambda p: p.name)
+def test_unknown_option_exit_2(env, script):
+    result = env.run(script, ["--frobnicate"])
+    assert result.returncode == 2
+    assert "unknown option" in result.stderr
+
+
+def test_option_missing_value(env):
+    result = env.run(INSTALL, ["--prefix"])
+    assert result.returncode == 2
+    assert "requires a value" in result.stderr
+
+
+def test_install_output_has_no_color_codes_without_tty(env):
+    result = env.install()
+    assert "\x1b[" not in result.stdout + result.stderr
+
+
+# --- distributions -----------------------------------------------------------------------------------
+DISTROS = [
+    ("debian-12", "apt", ["python3", "python3-venv", "python3-pyqt5", "libnotify-bin",
+                          "pulseaudio-utils", "alsa-utils", "espeak-ng", "pciutils", "usbutils",
+                          "iproute2"]),
+    ("debian-13", "apt", ["python3-pyside6.qtwidgets", "libnotify-bin"]),
+    ("ubuntu-22.04", "apt", ["python3-pyqt5", "python3-venv"]),
+    ("ubuntu-24.04", "apt", ["python3-pyside6.qtcore", "python3-pyside6.qtwidgets"]),
+    ("linuxmint-21", "apt", ["python3-pyqt5", "libnotify-bin"]),
+    ("pop-22.04", "apt", ["python3-pyqt5"]),
+    ("fedora-40", "dnf", ["python3", "python3-pyside6", "libnotify", "pipewire-utils",
+                          "espeak-ng", "iproute"]),
+    ("rhel-9", "dnf", ["python3-qt5", "libnotify", "espeak-ng"]),
+    ("rocky-9", "dnf", ["python3-qt5", "libnotify"]),
+    ("gentoo", "emerge", ["dev-lang/python", "dev-python/pyqt5", "x11-libs/libnotify",
+                          "app-accessibility/espeak-ng", "sys-apps/pciutils"]),
+]
+
+
+@pytest.mark.parametrize("distro,manager,packages", DISTROS, ids=[d[0] for d in DISTROS])
+def test_install_plans_distribution_packages(env, distro, manager, packages):
+    result = env.install(distro=distro, desktop="LXDE")
+    assert result.returncode == 0, result.stdout + result.stderr
+    command = install_command(result)
+    expected_prefix = {"apt": "sudo apt-get install -y ", "dnf": "sudo dnf install -y ",
+                       "emerge": "sudo emerge --ask=n --noreplace "}[manager]
+    assert command.startswith(expected_prefix)
+    planned = command[len(expected_prefix):].split()
+    for pkg in packages:
+        assert pkg in planned, f"{pkg} missing from: {command}"
+    assert len(planned) == len(set(planned)), "duplicate packages"
+    for pkg in planned:
+        assert f"manifest += pkg:{manager}:{pkg}" in manifest_lines(result)
+    assert_nothing_done(env, result)
+
+
+@pytest.mark.parametrize("distro", ["debian-12", "ubuntu-22.04"])
+def test_apt_update_before_install(env, distro):
+    lines = dry_lines(env.install(distro=distro))
+    assert lines.index("sudo apt-get update") < lines.index(install_command(env.install(distro=distro)))
+
+
+def test_old_releases_use_pyqt5_new_ones_pyside6(env):
+    assert "python3-pyside6" not in install_command(env.install(distro="debian-12"))
+    assert "python3-pyqt5" not in install_command(env.install(distro="debian-13"))
+
+
+def test_summary_shows_detected_platform(env):
+    result = env.install(distro="linuxmint-21", desktop="X-Cinnamon")
+    assert "Linux Mint 21.3 (linuxmint, debian family, apt)" in result.stdout
+    assert "Desktop:" in result.stdout and "other" in result.stdout
+    assert "Display:" in result.stdout and "x11" in result.stdout
+
+
+def test_rhel_offers_epel_and_codeready(env):
+    lines = dry_lines(env.install(distro="rhel-9"))
+    assert "sudo dnf install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm" in lines
+    assert any(line.startswith("sudo subscription-manager repos --enable codeready-builder-for-rhel-9-")
+               for line in lines)
+    assert "manifest += pkg:dnf:epel-release" in lines
+
+
+def test_rocky_enables_epel_and_crb(env):
+    lines = dry_lines(env.install(distro="rocky-9"))
+    assert "sudo dnf install -y epel-release" in lines
+    assert "sudo dnf config-manager --set-enabled crb" in lines
+
+
+def test_alma8_enables_powertools(env):
+    lines = dry_lines(env.install(distro="almalinux-8"))
+    assert "sudo dnf config-manager --set-enabled powertools" in lines
+
+
+def test_rhel_with_epel_already_installed(env):
+    lines = dry_lines(env.install(distro="rocky-9", installed="epel-release"))
+    assert "sudo dnf install -y epel-release" not in lines
+    assert "python3-qt5" in install_command(env.install(distro="rocky-9", installed="epel-release"))
+
+
+@pytest.mark.parametrize("distro", ["arch", "opensuse-tumbleweed"])
+def test_unsupported_distribution_refused(env, distro):
+    result = env.install(distro=distro)
+    assert result.returncode == 3
+    assert "unsupported distribution" in result.stderr
+    assert "--distro" in result.stdout + result.stderr
+    assert_nothing_done(env, result)
+
+
+def test_distro_override(env):
+    result = env.install("--distro", "fedora", distro="arch")
+    assert result.returncode == 0
+    assert install_command(result).startswith("sudo dnf install -y")
+
+
+def test_invalid_distro_override(env):
+    result = env.install("--distro", "slackware")
+    assert result.returncode == 2
+    assert "unsupported --distro" in result.stderr
+
+
+def test_missing_os_release_refused(env):
+    result = env.install(extra={"SYSTRAIL_OS_RELEASE": str(env.tmp / "missing")})
+    assert result.returncode == 3
+
+
+def test_already_installed_packages_are_skipped_and_not_recorded(env):
+    result = env.install(distro="debian-12", desktop="LXDE", installed="python3 pciutils espeak-ng")
+    command = install_command(result)
+    for pkg in ("python3", "pciutils", "espeak-ng"):
+        assert f" {pkg} " not in f" {command.split('-y', 1)[1]} "
+        assert f"manifest += pkg:apt:{pkg}" not in manifest_lines(result)
+    assert "already installed" in result.stdout
+
+
+def test_everything_installed_means_no_package_manager(env):
+    from_list = ("python3 python3-venv python3-pip python3-pyqt5 python3-pyqt5.qtsvg libnotify-bin "
+                 "pulseaudio-utils alsa-utils espeak-ng pciutils usbutils iproute2")
+    result = env.install(distro="debian-12", desktop="LXDE", installed=from_list)
+    assert not any("apt-get" in line for line in dry_lines(result))
+    assert "already installed" in result.stdout
+    assert not any(line.startswith("manifest += pkg:") for line in manifest_lines(result))
+
+
+def test_no_packages_option(env):
+    result = env.install("--no-packages")
+    assert not any("apt-get" in line for line in dry_lines(result))
+    assert "skipped (--no-packages)" in result.stdout
+
+
+# --- desktops ---------------------------------------------------------------------------------------
+def test_gnome_45_plus_uses_esm_extension(env):
+    result = env.install(desktop="ubuntu:GNOME", extra={"FAKE_GNOME_VERSION": "46.2"})
+    lines = dry_lines(result)
+    assert "gnome-shell-extension-appindicator" in install_command(result)
+    src = APPLETS / "gnome" / "systrail@systrail.local"
+    dest = env.home / ".local/share/gnome-shell/extensions/systrail@systrail.local"
+    assert f"cp -R {src} {dest}" in lines
+    assert "gnome-extensions enable systrail@systrail.local" in lines
+    assert "gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com" in lines
+    assert "manifest += gnome-ext:systrail@systrail.local" in lines
+    assert "manifest += gnome-ext-enable:appindicatorsupport@rgcjonas.gmail.com" in lines
+    assert_nothing_done(env, result)
+
+
+def test_gnome_49_uses_esm_extension_without_warning(env):
+    result = env.install(desktop="GNOME", extra={"FAKE_GNOME_VERSION": "49.1"})
+    src = APPLETS / "gnome" / "systrail@systrail.local"
+    assert any(line.startswith(f"cp -R {src} ") for line in dry_lines(result))
+    assert "GNOME Shell 49: ES module extension" in result.stdout
+    assert "newer than the versions declared" not in result.stderr
+
+
+def test_gnome_newer_than_declared_warns(env):
+    result = env.install(desktop="GNOME", extra={"FAKE_GNOME_VERSION": "50.0"})
+    src = APPLETS / "gnome" / "systrail@systrail.local"
+    assert any(line.startswith(f"cp -R {src} ") for line in dry_lines(result))
+    assert "newer than the versions declared" in result.stderr and "up to 49" in result.stderr
+
+
+def test_gnome_legacy_extension_for_42(env):
+    result = env.install(desktop="GNOME", extra={"FAKE_GNOME_VERSION": "42.9"})
+    src = APPLETS / "gnome" / "legacy" / "systrail@systrail.local"
+    assert any(line.startswith(f"cp -R {src} ") for line in dry_lines(result))
+    assert "legacy extension" in result.stdout
+
+
+def test_gnome_too_old_is_skipped(env):
+    result = env.install(desktop="GNOME", extra={"FAKE_GNOME_VERSION": "3.38.4"})
+    assert result.returncode == 0
+    assert "too old" in result.stderr
+    assert not any(line.startswith("cp -R") for line in dry_lines(result))
+
+
+def test_gnome_wayland_relogin_note(env):
+    result = env.install(desktop="GNOME", extra={"XDG_SESSION_TYPE": "wayland"})
+    assert "log out and back in" in result.stdout
+
+
+def test_kde_installs_plasmoid(env):
+    result = env.install(desktop="KDE")
+    lines = dry_lines(result)
+    src = APPLETS / "kde" / "org.systrail.monitor"
+    assert f"kpackagetool6 --type Plasma/Applet --install {src}" in lines
+    assert "manifest += plasmoid:org.systrail.monitor" in lines
+    assert "gnome-shell-extension-appindicator" not in install_command(result)
+    assert_nothing_done(env, result)
+
+
+def test_kde_plasma5_skips_plasmoid(env):
+    env._stub("plasmashell", 'echo "plasmashell 5.27.11"\n')
+    result = env.install(desktop="KDE")
+    assert result.returncode == 0
+    assert "requires Plasma 6" in result.stderr and "tray icons work on Plasma 5" in result.stderr
+    assert not any("kpackagetool" in line for line in dry_lines(result))
+    assert "manifest += plasmoid:org.systrail.monitor" not in dry_lines(result)
+
+
+def test_kde_plasma6_detected_from_plasmashell(env):
+    env._stub("plasmashell", 'echo "plasmashell 6.2.4"\n')
+    result = env.install(desktop="KDE")
+    src = APPLETS / "kde" / "org.systrail.monitor"
+    assert f"kpackagetool6 --type Plasma/Applet --install {src}" in dry_lines(result)
+
+
+def test_kde_only_old_package_tool_means_plasma5(env):
+    (env.bin / "kpackagetool6").unlink()
+    result = env.install(desktop="KDE")
+    assert "requires Plasma 6" in result.stderr
+    assert not any("kpackagetool" in line for line in dry_lines(result))
+
+
+@pytest.mark.parametrize("output, expected", [("plasmashell 6.0.5", "6"),
+                                               ("plasmashell 5.27.11", "5")])
+def test_plasma_major_parses_plasmashell(env, output, expected):
+    env._stub("plasmashell", f'echo "{output}"\n')
+    script = (f"set -Eeuo pipefail; source '{LIB}/common.sh'; "
+              f"source <(sed -n '/^plasma_major()/,/^}}/p' '{INSTALL}'); plasma_major")
+    result = subprocess.run([BASH, "-c", script], capture_output=True, text=True,
+                            env={"PATH": f"{env.bin}:/usr/bin:/bin", "HOME": str(env.home)},
+                            timeout=30)
+    assert result.stdout.strip() == expected
+
+
+def test_xfce_installs_genmon_script_and_plugin(env):
+    result = env.install(desktop="XFCE")
+    lines = dry_lines(result)
+    assert "xfce4-genmon-plugin" in install_command(result)
+    target = env.home / ".local/bin/systrail-genmon"
+    assert f"install -D -m 0755 {APPLETS / 'xfce' / 'systrail-genmon'} {target}" in lines
+    assert f"manifest += file:{target}" in lines
+    assert "Generic Monitor" in result.stdout
+
+
+def test_lxde_needs_nothing_extra(env):
+    result = env.install(desktop="LXDE")
+    command = install_command(result)
+    assert "appindicator" not in command and "genmon" not in command
+    assert "lxpanel" in result.stdout
+
+
+def test_no_applet_option(env):
+    result = env.install("--no-applet", desktop="KDE")
+    assert not any("kpackagetool" in line for line in dry_lines(result))
+
+
+def test_missing_applet_sources_warn_and_continue(env):
+    result = env.install(desktop="KDE", extra={"SYSTRAIL_APPLETS_DIR": str(env.tmp / "none")})
+    assert result.returncode == 0
+    assert "not found" in result.stderr
+
+
+def test_desktop_override(env):
+    result = env.install("--desktop", "xfce", desktop="GNOME")
+    assert "xfce4-genmon-plugin" in install_command(result)
+
+
+# --- application, wizard, autostart, start -------------------------------------------------------------
+def test_application_steps_in_user_space(env):
+    result = env.install()
+    lines = dry_lines(result)
+    venv = env.home / ".local/share/systrail/venv"
+    assert f"python3 -m venv --system-site-packages {venv}" in lines
+    assert any(line.startswith(f"{venv}/bin/python -m pip install --upgrade {ROOT}") for line in lines)
+    assert f"ln -sfn {venv}/bin/systrail {env.home}/.local/bin/systrail" in lines
+    assert any(line.endswith(f"{env.home}/.local/share/applications/systrail.desktop") for line in lines)
+    assert any(line.endswith(f"{env.home}/.local/share/icons/hicolor/scalable/apps/systrail.svg")
+               for line in lines)
+    assert f"manifest += venv:{venv}" in lines
+    assert not any(line.startswith(("sudo python3 -m venv", f"sudo {venv}")) for line in lines)
+
+
+def test_wizard_receives_flags(env):
+    result = env.install("--metrics", "cpu,power,cpu.temperature", "--colors", "cpu=red",
+                         "--language", "fr")
+    wizard = [line for line in dry_lines(result) if "-m systrail.wizard" in line]
+    assert wizard, result.stdout
+    assert "--non-interactive --metrics cpu,power,cpu.temperature --colors cpu=red --language fr" in wizard[0]
+    assert f"manifest += config:{env.home}/.config/systrail" in dry_lines(result)
+
+
+def test_autostart_default_yes(env):
+    lines = dry_lines(env.install())
+    path = env.home / ".config/autostart/systrail.desktop"
+    assert f"install -D -m 0644 <generated> {path}" in lines
+    assert f"manifest += autostart:{path}" in lines
+
+
+def test_no_autostart(env):
+    result = env.install("--no-autostart")
+    assert not any(line.endswith("/autostart/systrail.desktop") for line in dry_lines(result))
+    assert "autostart not configured" in result.stdout
+
+
+def test_systemd_unit_alternative(env):
+    lines = dry_lines(env.install("--systemd"))
+    unit = env.home / ".config/systemd/user/systrail.service"
+    assert f"manifest += systemd-unit:{unit}" in lines
+    assert "systemctl --user enable systrail.service" in lines
+    assert not any(line.startswith("manifest += autostart:") for line in lines)
+
+
+def test_start_without_display_warns(env):
+    result = env.install()
+    assert "no graphical session" in result.stderr
+    assert not any(line.startswith("setsid") for line in dry_lines(result))
+
+
+def test_start_with_display_launches_detached(env):
+    result = env.install(extra={"DISPLAY": ":0"})
+    log = env.home / ".local/state/systrail/systrail.log"
+    assert any(line.startswith("setsid -f") and str(log) in line for line in dry_lines(result))
+
+
+def test_no_start(env):
+    result = env.install("--no-start", extra={"DISPLAY": ":0"})
+    assert not any(line.startswith("setsid") for line in dry_lines(result))
+
+
+def test_system_mode_uses_sudo_and_usr_local(env):
+    result = env.install("--system")
+    lines = dry_lines(result)
+    assert "sudo python3 -m venv --system-site-packages /usr/local/share/systrail/venv" in lines
+    assert "sudo ln -sfn /usr/local/share/systrail/venv/bin/systrail /usr/local/bin/systrail" in lines
+    assert f"manifest {env.home}/.local/share/systrail/install-manifest-system" in lines
+    # The autostart entry and the wizard stay per-user, without sudo.
+    assert f"install -D -m 0644 <generated> {env.home}/.config/autostart/systrail.desktop" in lines
+    assert not any(line.startswith("sudo") and "systrail.wizard" in line for line in lines)
+    assert_nothing_done(env, result)
+
+
+def test_custom_prefix(env):
+    prefix = env.tmp / "opt"
+    lines = dry_lines(env.install("--prefix", str(prefix)))
+    assert f"python3 -m venv --system-site-packages {prefix}/share/systrail/venv" in lines
+    assert f"manifest {prefix}/share/systrail/install-manifest" in lines
+
+
+def test_prefix_equals_syntax(env):
+    prefix = env.tmp / "opt2"
+    lines = dry_lines(env.install(f"--prefix={prefix}"))
+    assert f"manifest {prefix}/share/systrail/install-manifest" in lines
+
+
+# --- voices ---------------------------------------------------------------------------------------
+def test_no_voices_skips_network(env):
+    result = env.install()
+    assert "skipped (--no-voices)" in result.stdout
+    assert not any(line.startswith("download") for line in dry_lines(result))
+
+
+def test_piper_and_kokoro_planned_without_network(env):
+    result = env.run(INSTALL, ["--dry-run", "--yes", "--non-interactive", "--piper", "--kokoro",
+                               "--language", "fr"])
+    lines = dry_lines(result)
+    base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/siwis/medium/"
+    voices = env.home / ".local/share/systrail/voices"
+    assert f"download {base}fr_FR-siwis-medium.onnx -> {voices}/piper/fr_FR-siwis-medium.onnx" in lines
+    assert f"download {base}fr_FR-siwis-medium.onnx.json -> {voices}/piper/fr_FR-siwis-medium.onnx.json" in lines
+    kokoro = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+    assert any(line.startswith(f"download {kokoro}kokoro-v1.0.onnx") for line in lines)
+    assert any(line.startswith(f"download {kokoro}voices-v1.0.bin") for line in lines)
+    assert any("pip install piper-tts" in line for line in lines)
+    assert any("pip install kokoro-onnx" in line for line in lines)
+    wizard = [line for line in lines if "-m systrail.wizard" in line][0]
+    assert f"--piper-model {voices}/piper/fr_FR-siwis-medium.onnx" in wizard
+    assert f"--kokoro-model {voices}/kokoro/kokoro-v1.0.onnx" in wizard
+    assert_nothing_done(env, result)
+
+
+def test_kokoro_default_is_no(env):
+    result = env.run(INSTALL, ["--dry-run", "--yes", "--non-interactive", "--language", "de"])
+    lines = dry_lines(result)
+    assert any("de_DE-thorsten-medium.onnx" in line for line in lines)       # Piper: default yes
+    assert not any("kokoro-onnx/releases" in line for line in lines)
+    assert not any("pip install kokoro-onnx" in line for line in lines)
+
+
+def test_language_without_piper_voice(env):
+    result = env.run(INSTALL, ["--dry-run", "--yes", "--non-interactive", "--piper",
+                               "--language", "ko"])
+    assert "Piper has no voice for 'ko'" in result.stderr
+    assert result.returncode == 0
+
+
+# --- sensor access (RAPL, drivetemp) ------------------------------------------------------------------
+def make_rapl(env: Env) -> None:
+    (env.root / "sys/class/powercap/intel-rapl:0").mkdir(parents=True)
+
+
+def test_rapl_access_explicit(env):
+    result = env.install("--rapl-access")
+    lines = dry_lines(result)
+    assert "sudo groupadd -r systrail" in lines
+    assert any(line.startswith("sudo usermod -aG systrail ") for line in lines)
+    assert "sudo install -D -m 0644 <generated> /etc/udev/rules.d/70-systrail-rapl.rules" in lines
+    assert "sudo udevadm control --reload" in lines
+    assert "sudo udevadm trigger --subsystem-match=powercap --action=add" in lines
+    assert "manifest += group:systrail" in lines
+    assert any(line.startswith("manifest += usergroup:") and line.endswith(":systrail") for line in lines)
+    assert "manifest += udev:/etc/udev/rules.d/70-systrail-rapl.rules" in lines
+    assert "side channel" in result.stdout
+    assert "next login" in result.stdout
+    assert_nothing_done(env, result)
+
+
+def test_rapl_default_answer_is_no(env):
+    make_rapl(env)
+    result = env.install()
+    assert "SECURITY NOTE" in result.stdout
+    assert not any("groupadd" in line or "udev" in line for line in dry_lines(result))
+
+
+def test_rapl_mmio_only_zone_is_detected(env):
+    (env.root / "sys/class/powercap/intel-rapl-mmio:0").mkdir(parents=True)
+    assert bash_lib("rapl_present", {"SYSTRAIL_ROOT": str(env.root)}).returncode == 0
+    assert bash_lib("rapl_present", {"SYSTRAIL_ROOT": str(env.tmp / "none")}).returncode == 1
+
+
+def test_rapl_absent_nothing_asked(env):
+    result = env.install()
+    assert "no RAPL powercap zone" in result.stdout
+
+
+def test_no_rapl_access(env):
+    make_rapl(env)
+    result = env.install("--no-rapl-access")
+    assert "skipped (--no-rapl-access)" in result.stdout
+    assert "SECURITY NOTE" not in result.stdout
+
+
+def test_drivetemp_explicit(env):
+    lines = dry_lines(env.install("--drivetemp"))
+    assert "sudo modprobe drivetemp" in lines
+    assert "sudo install -D -m 0644 <generated> /etc/modules-load.d/systrail-drivetemp.conf" in lines
+    assert "manifest += modules-load:/etc/modules-load.d/systrail-drivetemp.conf" in lines
+
+
+def test_drivetemp_default_no(env):
+    lines = dry_lines(env.install())
+    assert not any("modprobe" in line for line in lines)
+
+
+def test_drivetemp_already_loaded(env):
+    (env.root / "sys/module/drivetemp").mkdir(parents=True)
+    lines = dry_lines(env.install("--drivetemp"))
+    assert not any("modprobe" in line for line in lines)
+
+
+def test_no_drivetemp(env):
+    result = env.install("--no-drivetemp")
+    assert "skipped (--no-drivetemp)" in result.stdout
+
+
+# --- shell library ----------------------------------------------------------------------------------
+@pytest.mark.parametrize("ident,like,expected", [
+    ("debian", "", "debian"), ("ubuntu", "debian", "ubuntu"), ("linuxmint", "ubuntu debian", "linuxmint"),
+    ("fedora", "", "fedora"), ("rhel", "fedora", "rhel"), ("rocky", "rhel centos fedora", "rhel"),
+    ("almalinux", "rhel", "rhel"), ("centos", "rhel fedora", "rhel"), ("gentoo", "", "gentoo"),
+    ("pop", "ubuntu debian", "ubuntu"), ("somederivative", "debian", "debian"),
+    ("arch", "", ""), ("opensuse-leap", "suse opensuse", ""),
+])
+def test_normalize_distro(ident, like, expected):
+    result = bash_lib(f'normalize_distro "{ident}" "{like}"')
+    assert result.stdout == (expected + "\n" if expected else "")
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("ubuntu:GNOME", "gnome"), ("GNOME", "gnome"), ("KDE", "kde"), ("XFCE", "xfce"),
+    ("LXDE", "lxde"), ("X-Cinnamon", "other"), ("Unity", "gnome"), ("", "unknown"),
+])
+def test_detect_desktop(raw, expected):
+    assert bash_lib(f'detect_desktop "{raw}"').stdout.strip() == expected
+
+
+@pytest.mark.parametrize("env_vars,expected", [
+    ({"XDG_SESSION_TYPE": "wayland"}, "wayland"), ({"XDG_SESSION_TYPE": "x11"}, "x11"),
+    ({"WAYLAND_DISPLAY": "wayland-0"}, "wayland"), ({"DISPLAY": ":0"}, "x11"), ({}, "unknown"),
+])
+def test_detect_session(env_vars, expected):
+    assert bash_lib("detect_session", env_vars).stdout.strip() == expected
+
+
+@pytest.mark.parametrize("a,b,expected", [("22.04", "24.04", 1), ("24.04", "24.04", 0),
+                                          ("24.10", "24.04", 0), ("13", "13", 0), ("9.4", "13", 1),
+                                          ("21.3", "22", 1)])
+def test_version_ge(a, b, expected):
+    assert bash_lib(f'version_ge "{a}" "{b}"').returncode == expected
+
+
+def test_os_release_parsing_quotes():
+    result = bash_lib(f'os_release_get "{OS_RELEASE / "rocky-9"}" ID_LIKE; echo; '
+                      f'os_release_get "{OS_RELEASE / "rocky-9"}" ID')
+    assert result.stdout.splitlines() == ["rhel centos fedora", "rocky"]
+
+
+def test_manifest_add_deduplicates_and_entries(tmp_path):
+    manifest = tmp_path / "m"
+    result = bash_lib(f'manifest_init "{manifest}" "user prefix=/x"; manifest_add file /a; '
+                      f'manifest_add file /a; manifest_add pkg apt:foo; manifest_add file /b; '
+                      f'manifest_entries "{manifest}" file')
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["/a", "/b"]
+    lines = manifest.read_text().splitlines()
+    assert lines[0].startswith("# SysTrail install manifest v1")
+    assert "# mode: user prefix=/x" in lines
+    assert [line for line in lines if not line.startswith("#")] == ["file:/a", "pkg:apt:foo", "file:/b"]
+
+
+def test_manifest_init_keeps_existing(tmp_path):
+    manifest = tmp_path / "m"
+    manifest.write_text("# SysTrail install manifest v1\nfile:/old\n")
+    bash_lib(f'manifest_init "{manifest}" user; manifest_add file /new')
+    assert manifest.read_text().splitlines()[-2:] == ["file:/old", "file:/new"]
+
+
+def test_dry_run_run_does_not_execute(tmp_path):
+    target = tmp_path / "created"
+    result = bash_lib(f'DRY_RUN=1; run touch "{target}"')
+    assert result.stdout.startswith("[dry-run] touch ")
+    assert not target.exists()
+
+
+def test_quote_cmd_quotes_spaces():
+    assert bash_lib("quote_cmd echo 'a b' c").stdout == "echo a\\ b c"
+
+
+@pytest.mark.parametrize("distro,version", [("debian", "12"), ("ubuntu", "24.04"), ("fedora", "40"),
+                                            ("rhel", "9.4"), ("gentoo", "")])
+@pytest.mark.parametrize("desktop", ["gnome", "kde", "xfce", "lxde", "other"])
+def test_packages_for_has_no_duplicates(distro, version, desktop):
+    pkgs = bash_lib(f'packages_for {distro} "{version}" {desktop}').stdout.split()
+    assert pkgs and len(pkgs) == len(set(pkgs))
+
+
+def test_package_commands():
+    assert bash_lib("pkg_install_cmd dnf a b | paste -sd' '").stdout.strip() == "dnf install -y a b"
+    assert bash_lib("pkg_remove_cmd apt a | paste -sd' '").stdout.strip() == "apt-get remove -y a"
+    assert bash_lib("pkg_remove_cmd emerge x/y | paste -sd' '").stdout.strip() == \
+        "emerge --ask=n --depclean x/y"
+
+
+def test_pkg_is_installed_override():
+    ok = bash_lib('SYSTRAIL_INSTALLED_PACKAGES="a b"; pkg_is_installed apt b')
+    ko = bash_lib('SYSTRAIL_INSTALLED_PACKAGES="a b"; pkg_is_installed apt c')
+    assert ok.returncode == 0 and ko.returncode == 1
+
+
+def test_rapl_udev_rule_content():
+    rule = bash_lib("rapl_udev_rule systrail").stdout
+    active = [line for line in rule.splitlines() if line and not line.startswith("#")]
+    assert len(active) == 1
+    line = active[0]
+    assert 'ACTION=="add|change"' in line and 'SUBSYSTEM=="powercap"' in line
+    assert 'KERNEL=="intel-rapl:*|intel-rapl-mmio:*"' in line
+    assert 'RUN+="/bin/chgrp systrail /sys%p/energy_uj"' in line
+    assert 'RUN+="/bin/chmod g+r /sys%p/energy_uj"' in line
+
+
+def test_every_language_has_a_piper_mapping_entry():
+    from systrail.i18n import LANGUAGES
+    for code in LANGUAGES:
+        result = bash_lib(f'[[ -v PIPER_VOICES[{code}] ]]')
+        assert result.returncode == 0, code
+
+
+def test_piper_voice_url():
+    url = bash_lib('piper_voice_url "$(piper_voice_for en)" onnx').stdout
+    assert url == ("https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/"
+                   "medium/en_US-lessac-medium.onnx")
+
+
+@pytest.mark.parametrize("locale,code", [("fr_FR.UTF-8", "fr"), ("zh_TW.UTF-8", "zh-Hant"),
+                                         ("zh_CN.UTF-8", "en"), ("pt_BR", "pt"), ("C", "en"),
+                                         ("ko_KR.UTF-8", "ko")])
+def test_language_from_locale(locale, code):
+    assert bash_lib(f'language_from_locale "{locale}"').stdout.strip() == code
+
+
+def test_human_size():
+    assert bash_lib("human_size 63201294").stdout == "63.2 MB"
+    assert bash_lib("human_size ''").stdout == "unknown size"
+
+
+# --- packaging templates --------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["systrail.desktop.in", "systrail-autostart.desktop.in",
+                                  "systrail.service.in"])
+def test_templates_use_only_bindir_placeholder(name):
+    import re
+    text = (ROOT / "packaging" / name).read_text()
+    assert set(re.findall(r"@([A-Z_]+)@", text)) == {"BINDIR"}
+
+
+def test_autostart_template_keys():
+    text = (ROOT / "packaging" / "systrail-autostart.desktop.in").read_text()
+    assert "X-GNOME-Autostart-enabled=true" in text
+    assert "OnlyShowIn" not in text and "NotShowIn" not in text
+    assert "Exec=@BINDIR@/systrail run" in text
+
+
+# --- uninstaller ------------------------------------------------------------------------------------
+def write_manifest(env: Env, name: str = "manifest-full", system: bool = False) -> Path:
+    text = (FIXTURES / name).read_text().replace("@HOME@", str(env.home))
+    if system:
+        text = text.replace("# mode: user prefix=" + str(env.home) + "/.local", "# mode: system prefix=/usr/local")
+        path = env.home / ".local/share/systrail/install-manifest-system"
+    else:
+        path = env.home / ".local/share/systrail/install-manifest"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def populate_home(env: Env) -> None:
+    """Create the files a real installation leaves in the home directory."""
+    h = env.home
+    for d in (".local/share/systrail/venv/bin", ".local/share/systrail/voices/piper",
+              ".local/share/gnome-shell/extensions/systrail@systrail.local", ".config/systrail",
+              ".local/state/systrail", ".config/autostart", ".local/bin",
+              ".local/share/applications", ".local/share/icons/hicolor/scalable/apps",
+              ".config/systemd/user"):
+        (h / d).mkdir(parents=True, exist_ok=True)
+    for f in (".local/bin/systrail-genmon", ".local/share/applications/systrail.desktop",
+              ".local/share/icons/hicolor/scalable/apps/systrail.svg", ".config/systrail/config.json",
+              ".config/autostart/systrail.desktop", ".config/systemd/user/systrail.service",
+              ".local/share/systrail/voices/piper/v.onnx", ".local/state/systrail/systrail.log"):
+        (h / f).write_text("x")
+    (h / ".local/bin/systrail").symlink_to(h / ".local/share/systrail/venv/bin/systrail")
+
+
+def test_uninstall_dry_run_reverses_every_action(env):
+    manifest = write_manifest(env)
+    before = sorted(env.home_files())
+    result = env.run(UNINSTALL, ["--dry-run", "--yes"])
+    assert result.returncode == 0, result.stderr
+    lines = dry_lines(result)
+    h = env.home
+    expected = [
+        "systemctl --user disable --now systrail.service",
+        "gnome-extensions disable appindicatorsupport@rgcjonas.gmail.com",
+        "gnome-extensions disable systrail@systrail.local",
+        f"rm -rf -- {h}/.local/share/gnome-shell/extensions/systrail@systrail.local",
+        "kpackagetool6 --type Plasma/Applet --remove org.systrail.monitor",
+        f"rm -rf -- {h}/.config/autostart/systrail.desktop",
+        f"rm -rf -- {h}/.config/systemd/user/systrail.service",
+        "systemctl --user daemon-reload",
+        f"rm -rf -- {h}/.local/bin/systrail",
+        f"rm -rf -- {h}/.local/bin/systrail-genmon",
+        f"rm -rf -- {h}/.local/share/applications/systrail.desktop",
+        f"rm -rf -- {h}/.local/share/icons/hicolor/scalable/apps/systrail.svg",
+        f"rm -rf -- {h}/.local/share/systrail/venv",
+        f"rm -rf -- {h}/.local/share/systrail/voices",
+        f"rm -rf -- {h}/.local/state/systrail",
+        "sudo rm -rf -- /etc/udev/rules.d/70-systrail-rapl.rules",
+        "sudo udevadm control --reload",
+        "sudo rm -rf -- /etc/modules-load.d/systrail-drivetemp.conf",
+        "sudo gpasswd -d alice systrail",
+        "sudo groupdel systrail",
+        f"rm -f -- {manifest}",
+    ]
+    for action in expected:
+        assert action in lines, f"missing: {action}\n{result.stdout}"
+    assert any(line.startswith("pkill -f -- ") and "venv/bin/python" in line for line in lines)
+    # Defaults: configuration and packages are kept.
+    assert f"rm -rf -- {h}/.config/systrail" not in lines
+    assert not any("apt-get remove" in line for line in lines)
+    assert "packages kept" in result.stdout
+    assert env.recorded() == []
+    assert sorted(env.home_files()) == before
+
+
+def test_uninstall_remove_packages_only_recorded_ones(env):
+    write_manifest(env)
+    lines = dry_lines(env.run(UNINSTALL, ["--dry-run", "--yes", "--remove-packages"]))
+    removes = [line for line in lines if "apt-get remove" in line]
+    assert removes == ["sudo apt-get remove -y espeak-ng gnome-shell-extension-appindicator"]
+
+
+def test_uninstall_gentoo_packages(env):
+    manifest = write_manifest(env)
+    manifest.write_text(manifest.read_text().replace("pkg:apt:", "pkg:emerge:app-accessibility/", 1))
+    lines = dry_lines(env.run(UNINSTALL, ["--dry-run", "--yes", "--remove-packages"]))
+    assert "sudo emerge --ask=n --depclean app-accessibility/espeak-ng" in lines
+
+
+def test_uninstall_purge_removes_config(env):
+    write_manifest(env)
+    lines = dry_lines(env.run(UNINSTALL, ["--dry-run", "--yes", "--purge"]))
+    assert f"rm -rf -- {env.home}/.config/systrail" in lines
+
+
+def test_uninstall_keep_config(env):
+    write_manifest(env)
+    result = env.run(UNINSTALL, ["--dry-run", "--keep-config"])
+    assert "configuration kept" in result.stdout
+
+
+def test_uninstall_real_run_and_idempotent(env):
+    write_manifest(env)
+    populate_home(env)
+    first = env.run(UNINSTALL, ["--yes"])
+    assert first.returncode == 0, first.stdout + first.stderr
+    remaining = sorted(str(p.relative_to(env.home)) for p in env.home_files() if p.is_file())
+    assert remaining == [".config/systrail/config.json"]          # configuration kept
+    assert not (env.home / ".local/share/systrail").exists()       # manifest and app dir gone
+    calls = env.recorded()
+    assert any(c.startswith("pkill -f") for c in calls)
+    assert "gnome-extensions disable systrail@systrail.local" in calls
+    assert "sudo gpasswd -d alice systrail" in calls
+    assert not any("apt-get" in c for c in calls)
+    second = env.run(UNINSTALL, ["--yes"])
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "no install manifest" in second.stderr
+
+
+def test_uninstall_purge_real_run(env):
+    write_manifest(env)
+    populate_home(env)
+    result = env.run(UNINSTALL, ["--yes", "--purge"])
+    assert result.returncode == 0
+    assert not (env.home / ".config/systrail").exists()
+
+
+def test_uninstall_without_manifest_cleans_defaults(env):
+    populate_home(env)
+    result = env.run(UNINSTALL, ["--yes", "--purge"])
+    assert result.returncode == 0, result.stderr
+    assert "no install manifest" in result.stderr
+    files = [p for p in env.home_files() if p.is_file() or p.is_symlink()]
+    assert files == []
+    assert not any(line.startswith("sudo") for line in env.recorded())
+
+
+def test_uninstall_refuses_suspicious_paths(env):
+    manifest = write_manifest(env)
+    precious = env.home / "precious.txt"
+    precious.write_text("keep me")
+    manifest.write_text(manifest.read_text() + f"file:{precious}\ndir:{env.home}\nvenv:/\n")
+    result = env.run(UNINSTALL, ["--yes"])
+    assert result.returncode == 0
+    assert precious.exists()
+    assert result.stderr.count("refusing to delete suspicious path") == 3
+
+
+def test_uninstall_system_manifest_uses_sudo(env):
+    write_manifest(env, system=True)
+    lines = dry_lines(env.run(UNINSTALL, ["--dry-run", "--yes", "--system"]))
+    assert f"sudo rm -rf -- {env.home}/.local/share/systrail/venv" in lines
+    # Per-user files are never removed through sudo.
+    assert f"rm -rf -- {env.home}/.config/autostart/systrail.desktop" in lines
+
+
+def test_installer_and_uninstaller_agree_on_manifest_path(env):
+    result = env.install()
+    planned = [line for line in dry_lines(result) if line.startswith("manifest /")][0]
+    manifest_path = Path(planned.split(" ", 1)[1])
+    assert manifest_path == env.home / ".local/share/systrail/install-manifest"
+    write_manifest(env)
+    uninstall = env.run(UNINSTALL, ["--dry-run", "--yes"])
+    assert f"using the install manifest {manifest_path}" in uninstall.stdout

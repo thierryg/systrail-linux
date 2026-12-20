@@ -1,0 +1,1 @@
+BOOT_IMAGE=/boot/vmlinuz-6.1.0-26-amd64 root=/dev/vda1 ro console=ttyS0

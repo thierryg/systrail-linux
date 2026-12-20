@@ -1,0 +1,26 @@
+processor	: 0
+vendor_id	: GenuineIntel
+cpu family	: 6
+model		: 6
+model name	: QEMU Virtual CPU version 2.5+
+stepping	: 3
+microcode	: 0x1
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 0
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat sse sse2 syscall nx lm rep_good nopl pni ssse3 cx16 sse4_1 sse4_2 x2apic popcnt aes avx hypervisor
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 1
+vendor_id	: GenuineIntel
+cpu family	: 6
+model		: 6
+model name	: QEMU Virtual CPU version 2.5+
+stepping	: 3
+microcode	: 0x1
+cpu MHz		: 2400.000
+physical id	: 1
+core id		: 0
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat sse sse2 syscall nx lm rep_good nopl pni ssse3 cx16 sse4_1 sse4_2 x2apic popcnt aes avx hypervisor
+address sizes	: 39 bits physical, 48 bits virtual
+

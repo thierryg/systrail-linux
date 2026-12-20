@@ -1,0 +1,25 @@
+# SysTrail - systemd user unit (alternative to the default XDG autostart entry).
+#
+# Install with:  ./install.sh --systemd      (or copy to ~/.config/systemd/user/ and run
+#                systemctl --user daemon-reload && systemctl --user enable --now systrail)
+# The unit is bound to graphical-session.target, so it starts only in a graphical session whose
+# environment (DISPLAY / WAYLAND_DISPLAY) has been imported into the user manager, which GNOME,
+# KDE Plasma 5.25+ and most display managers do. Use XDG autostart on other desktops.
+
+[Unit]
+Description=SysTrail system tray monitor
+Documentation=man:systrail(1)
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=@BINDIR@/systrail run
+Restart=on-failure
+RestartSec=5
+# The tray is a regular desktop client: no extra privileges are ever needed.
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

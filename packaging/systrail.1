@@ -1,0 +1,69 @@
+.\" SysTrail manual page. MIT License.
+.TH SYSTRAIL 1 "2026-12-20" "SysTrail 1.0.0" "User Commands"
+.SH NAME
+systrail \- Linux system tray monitor with live metrics, alerts, inventory and log viewer
+.SH SYNOPSIS
+.B systrail
+[\fIrun\fR|\fIdashboard\fR|\fIsettings\fR|\fIinventory\fR|\fImetrics\fR|\fIlogs\fR|\fIconfig\fR|\fIwizard\fR|\fIdoctor\fR] [\fIoptions\fR]
+.SH DESCRIPTION
+.B SysTrail
+draws live mini graphs of system metrics (CPU, GPU, memory, disk I/O, network and many more)
+directly in the system tray, opens a Grafana\-like dashboard, maps the hardware and the operating
+system, follows the kernel log and syslog in real time and raises threshold alerts as desktop
+notifications, soft beeps or synthesized speech (Piper, Kokoro or espeak\-ng).
+.SH COMMANDS
+.TP
+.B run
+Start the system tray (default).
+.TP
+.B dashboard
+Open the dashboard window.
+.TP
+.B settings
+Open the settings dialog.
+.TP
+.B inventory
+Print the hardware and OS inventory (text, JSON, Markdown or HTML);
+\fB\-\-window\fR opens the inventory window instead.
+.TP
+.B metrics
+Print one sample of every metric.
+.TP
+.B logs
+Print or follow the kernel log and syslog;
+\fB\-\-window\fR opens the log viewer window instead.
+.TP
+.B config
+Show or change the configuration; a running tray applies the change at once.
+.TP
+.B wizard
+Run the interactive setup wizard (indicators, colors, language, alert outputs).
+.TP
+.B doctor
+Diagnose the environment (Qt binding, tray support, sensors, TTS engines).
+.SH OPTIONS
+.TP
+.BI \-\-config " FILE"
+Use another configuration file.
+.TP
+.BI \-\-lang " CODE"
+Interface language for this session only (not saved), including the tray started by \fBrun\fR.
+.SH FILES
+.TP
+.I ~/.config/systrail/config.json
+User configuration (override with \fBSYSTRAIL_CONFIG\fR).
+.TP
+.I ~/.local/share/systrail/
+Virtual environment, voices and the install manifest.
+.TP
+.I ~/.local/state/systrail/systrail.log
+Log file of instances started by the installer.
+.TP
+.I $XDG_RUNTIME_DIR/systrail/state.json
+Live state read by the desktop applets.
+.SH SEE ALSO
+.BR notify-send (1),
+.BR espeak-ng (1),
+.BR journalctl (1)
+.SH LICENSE
+MIT License.

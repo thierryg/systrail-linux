@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=SysTrail
+Comment=Start the SysTrail system tray monitor at login
+Exec=@BINDIR@/systrail run
+TryExec=@BINDIR@/systrail
+Icon=systrail
+Terminal=false
+NoDisplay=true
+Hidden=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5
+X-KDE-autostart-after=panel
+X-MATE-Autostart-Delay=5
+X-SysTrail-Installer=1

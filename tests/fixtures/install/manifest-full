@@ -1,0 +1,23 @@
+# SysTrail install manifest v1
+# created: 2026-12-20T10:00:00Z
+# mode: user prefix=@HOME@/.local
+pkg:apt:espeak-ng
+pkg:apt:gnome-shell-extension-appindicator
+group:systrail
+usergroup:alice:systrail
+udev:/etc/udev/rules.d/70-systrail-rapl.rules
+modules-load:/etc/modules-load.d/systrail-drivetemp.conf
+venv:@HOME@/.local/share/systrail/venv
+file:@HOME@/.local/bin/systrail
+file:@HOME@/.local/share/applications/systrail.desktop
+file:@HOME@/.local/share/icons/hicolor/scalable/apps/systrail.svg
+gnome-ext:systrail@systrail.local
+dir:@HOME@/.local/share/gnome-shell/extensions/systrail@systrail.local
+gnome-ext-enable:appindicatorsupport@rgcjonas.gmail.com
+plasmoid:org.systrail.monitor
+file:@HOME@/.local/bin/systrail-genmon
+dir:@HOME@/.local/share/systrail/voices
+config:@HOME@/.config/systrail
+autostart:@HOME@/.config/autostart/systrail.desktop
+systemd-unit:@HOME@/.config/systemd/user/systrail.service
+dir:@HOME@/.local/state/systrail

@@ -1,0 +1,19 @@
+MemTotal:       40720668 kB
+MemFree:          920440 kB
+MemAvailable:   13587904 kB
+Buffers:         1011408 kB
+Cached:         10563668 kB
+SwapCached:        68756 kB
+Active:         15486452 kB
+Inactive:       18117276 kB
+SwapTotal:       2002940 kB
+SwapFree:        1001470 kB
+Dirty:             12020 kB
+Writeback:             0 kB
+AnonPages:      23634712 kB
+Shmem:           3959956 kB
+KReclaimable:    2365112 kB
+Slab:            3200416 kB
+SReclaimable:    2365112 kB
+HugePages_Total:       0
+Hugepagesize:       2048 kB

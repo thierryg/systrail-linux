@@ -1,0 +1,8 @@
+{
+  "uuid": "systrail@systrail.local",
+  "name": "SysTrail",
+  "description": "Live SysTrail metrics (CPU, GPU, memory, I/O, network, temperatures, power) in the top bar. Requires the SysTrail tray application running with the state file enabled.",
+  "shell-version": ["45", "46", "47", "48", "49"],
+  "url": "https://github.com/systrail/systrail",
+  "version": 1
+}

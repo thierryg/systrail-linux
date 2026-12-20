@@ -1,0 +1,20 @@
+processor	: 0
+vendor_id	: GenuineIntel
+model name	: 12th Gen Intel(R) Core(TM) i7-12800H
+cpu MHz		: 1300.000
+
+processor	: 1
+vendor_id	: GenuineIntel
+model name	: 12th Gen Intel(R) Core(TM) i7-12800H
+cpu MHz		: 1400.000
+
+processor	: 2
+vendor_id	: GenuineIntel
+model name	: 12th Gen Intel(R) Core(TM) i7-12800H
+cpu MHz		: 1500.000
+
+processor	: 3
+vendor_id	: GenuineIntel
+model name	: 12th Gen Intel(R) Core(TM) i7-12800H
+cpu MHz		: 1600.000
+

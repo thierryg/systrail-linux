@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Id": "org.systrail.monitor",
+        "Name": "SysTrail",
+        "Description": "Live SysTrail metrics (CPU, GPU, memory, I/O, network, temperatures, power) in the panel",
+        "Icon": "utilities-system-monitor",
+        "Authors": [{ "Name": "SysTrail contributors" }],
+        "Category": "System Information",
+        "License": "MIT",
+        "Version": "1.0.0",
+        "Website": "https://github.com/systrail/systrail"
+    },
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

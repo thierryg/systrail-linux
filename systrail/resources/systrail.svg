@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SysTrail application icon: a dark monitoring panel with a live time series. MIT License. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22262c"/>
+      <stop offset="1" stop-color="#111217"/>
+    </linearGradient>
+    <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#3b82f6" stop-opacity="0.05"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="22" fill="url(#bg)"/>
+  <rect x="4.5" y="4.5" width="119" height="119" rx="21.5" fill="none" stroke="#2c3235"/>
+  <g stroke="#2c3235" stroke-width="1.5">
+    <line x1="18" y1="44" x2="110" y2="44"/>
+    <line x1="18" y1="70" x2="110" y2="70"/>
+    <line x1="18" y1="96" x2="110" y2="96"/>
+  </g>
+  <line x1="18" y1="36" x2="110" y2="36" stroke="#f2495c" stroke-width="3" stroke-dasharray="6 5"/>
+  <path d="M18 92 C28 90 32 70 42 72 S56 96 66 82 S80 40 90 48 S104 62 110 54 L110 108 L18 108 Z"
+        fill="url(#area)"/>
+  <path d="M18 92 C28 90 32 70 42 72 S56 96 66 82 S80 40 90 48 S104 62 110 54"
+        fill="none" stroke="#3b82f6" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18 104 C30 102 40 96 52 99 S74 92 86 95 S102 90 110 92"
+        fill="none" stroke="#73bf69" stroke-width="4" stroke-linecap="round" opacity="0.9"/>
+  <circle cx="90" cy="48" r="6" fill="#111217" stroke="#f2495c" stroke-width="4"/>
+</svg>

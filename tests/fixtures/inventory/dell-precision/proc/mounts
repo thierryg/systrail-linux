@@ -1,0 +1,10 @@
+sysfs /sys sysfs rw 0 0
+proc /proc proc rw 0 0
+/dev/mapper/vgubuntu-root / ext4 rw,relatime,errors=remount-ro 0 0
+cgroup2 /sys/fs/cgroup cgroup2 rw 0 0
+/dev/loop0 /snap/bare/5 squashfs ro 0 0
+/dev/mapper/vgubuntu-root /var/snap/firefox/common/host-hunspell ext4 ro 0 0
+/dev/nvme0n1p2 /boot ext4 rw,relatime 0 0
+/dev/nvme0n1p1 /boot/efi vfat rw,relatime 0 0
+user@192.0.2.9:/home/user /mnt/remote fuse.sshfs rw 0 0
+tmpfs /run tmpfs rw 0 0

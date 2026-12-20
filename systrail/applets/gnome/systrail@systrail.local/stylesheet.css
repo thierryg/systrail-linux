@@ -1,0 +1,5 @@
+/* SysTrail GNOME Shell extension. MIT License. */
+.systrail-panel-label {
+    font-feature-settings: "tnum";
+    font-size: 0.95em;
+}

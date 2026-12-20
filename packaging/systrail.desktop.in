@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=SysTrail
+GenericName=System Monitor
+Comment=System tray monitor: live metrics, threshold alerts, hardware inventory and logs
+Exec=@BINDIR@/systrail run
+TryExec=@BINDIR@/systrail
+Icon=systrail
+Terminal=false
+Categories=System;Monitor;Utility;
+Keywords=monitor;cpu;gpu;memory;disk;network;tray;sensors;syslog;
+StartupNotify=false
+Actions=Dashboard;Settings;
+
+[Desktop Action Dashboard]
+Name=Open dashboard
+Exec=@BINDIR@/systrail dashboard
+
+[Desktop Action Settings]
+Name=Setup wizard
+Exec=@BINDIR@/systrail wizard
+Terminal=true

@@ -1,0 +1,11 @@
+# A comment line, then oddities that must not break parsing
+
+  ID = "custom"   
+NAME='Single quoted $NOT_EXPANDED'
+PRETTY_NAME="Custom \"Quoted\" Linux \\ edition \$HOME"
+VERSION_ID=1.0
+BROKEN LINE WITHOUT EQUALS
+9INVALID=key
+UNBALANCED="missing end quote
+EMPTY=
+export EXPORTED=yes

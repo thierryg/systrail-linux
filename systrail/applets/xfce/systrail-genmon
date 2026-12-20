@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""SysTrail script for the XFCE Generic Monitor (genmon) panel plugin.
+
+Prints the SysTrail indicators as colored Pango markup (``<txt>``), every metric in the
+tooltip (``<tool>``) and opens the SysTrail dashboard on click (``<txtclick>``). It only reads
+the state file written by the running tray application
+(``$XDG_RUNTIME_DIR/systrail/state.json``); configure genmon to run it every 2 seconds.
+
+Standard library only; exits 0 even when SysTrail is not running so genmon shows a hint.
+MIT License.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+import sys
+import time
+
+ALERT_COLOR = "#f2495c"
+STALE_SECONDS = 30
+
+
+def state_path(env=os.environ) -> str:
+    runtime = env.get("XDG_RUNTIME_DIR", "")
+    if runtime and os.path.isabs(runtime):
+        return os.path.join(runtime, "systrail", "state.json")
+    return os.path.join("/tmp", f"systrail-{os.getuid()}", "state.json")
+
+
+def load_state(path: str):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def color_of(metric: dict) -> str:
+    return ALERT_COLOR if metric.get("alert") else str(metric.get("color", "#cccccc"))
+
+
+def render(state, now: float) -> str:
+    """genmon XML for ``state`` (None or stale = not running)."""
+    if not state or not isinstance(state.get("metrics"), dict) \
+            or now - float(state.get("timestamp", 0)) > STALE_SECONDS:
+        return ("<txt><span alpha=\"60%\">SysTrail</span></txt>"
+                "<tool>SysTrail is not running</tool>")
+    metrics = state["metrics"]
+    parts = []
+    for indicator in state.get("indicators", []):
+        values = [metrics[k] for k in indicator.get("metrics", []) if k in metrics]
+        if not values:
+            continue
+        shown = " ".join(f"<span foreground=\"{color_of(m)}\"><b>{html.escape(m['text'])}</b>"
+                         "</span>" for m in values)
+        parts.append(f"<span alpha=\"70%\">{html.escape(indicator.get('label', ''))}</span> "
+                     f"{shown}")
+    tooltip = [f"{m['label']}: {m['text']}" for _, m in sorted(metrics.items())]
+    tooltip += [f"⚠ {a.get('message', '')}" for a in state.get("alerts", [])]
+    return (f"<txt>{'  '.join(parts) or 'SysTrail'}</txt>"
+            f"<tool>{html.escape(chr(10).join(tooltip))}</tool>"
+            "<txtclick>systrail dashboard</txtclick>")
+
+
+def main() -> int:
+    sys.stdout.write(render(load_state(state_path()), time.time()) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

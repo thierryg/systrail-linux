@@ -1,0 +1,7 @@
+/dev/nvme0n1p2 / btrfs rw,noatime,compress=zstd:3,ssd,subvolid=256,subvol=/@ 0 0
+/dev/nvme0n1p2 /home btrfs rw,noatime,compress=zstd:3,ssd,subvolid=257,subvol=/@home 0 0
+/dev/nvme0n1p1 /boot/efi vfat rw,relatime 0 0
+/dev/sda1 /mnt/my\040disk ext4 rw,relatime 0 0
+tmpfs /tmp tmpfs rw,nosuid,nodev 0 0
+nas:/export /mnt/nas nfs4 rw,relatime,vers=4.2 0 0
+/dev/sr0 /media/cdrom iso9660 ro 0 0

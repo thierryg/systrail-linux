@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "systrail"
+version = "1.0.0"
+description = "Linux system tray monitor: hardware/OS inventory, live metrics, thresholds with notification, beep and voice alerts, kernel and syslog viewer"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Thierry GAYET" }]
+requires-python = ">=3.9"
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Environment :: X11 Applications :: Qt",
+  "Topic :: System :: Monitoring",
+]
+# Runtime dependencies are deliberately optional: metrics and inventory use only the standard
+# library; the tray needs one Qt binding (PySide6, PyQt6 or PyQt5), usually from the distribution.
+dependencies = []
+
+[project.optional-dependencies]
+qt = ["PySide6-Essentials>=6.4"]
+piper = ["piper-tts>=1.2"]
+kokoro = ["kokoro-onnx>=0.4", "soundfile>=0.12"]
+dev = ["pytest>=7", "pytest-cov>=4"]
+
+[project.scripts]
+systrail = "systrail.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["systrail*"]
+
+[tool.setuptools.package-data]
+"systrail" = ["i18n/locales/*.json", "resources/*.svg", "applets/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -p no:anyio"
+markers = ["qt: needs a Qt binding (run with QT_QPA_PLATFORM=offscreen)"]

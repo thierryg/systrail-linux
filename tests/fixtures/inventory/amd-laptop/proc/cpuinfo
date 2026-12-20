@@ -1,0 +1,208 @@
+processor	: 0
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 0
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 1
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 0
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 2
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 1
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 3
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 1
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 4
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 2
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 5
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 2
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 6
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 3
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 7
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 3
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 8
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 4
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 9
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 4
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 10
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 5
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 11
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 5
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 12
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 6
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 13
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 6
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 14
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 7
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+
+processor	: 15
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 116
+model name	: AMD Ryzen 7 7840U w/ Radeon  780M Graphics
+stepping	: 1
+microcode	: 0xa704104
+cpu MHz		: 2400.000
+physical id	: 0
+core id		: 7
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat ht syscall nx lm constant_tsc pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand svm avx2 bmi1 bmi2 sha_ni avx512f
+address sizes	: 39 bits physical, 48 bits virtual
+

@@ -1,0 +1,154 @@
+"""Editing operations on the dashboard layout (no Qt).
+
+The "Edit dashboard" mode of the dashboard window manipulates a list of
+:class:`~systrail.config.schema.PanelConfig` through this small model, so that every operation
+(add, remove, move, update, range change) is validated in one place and unit tested without a
+GUI. Each mutating method returns a *new* :class:`DashboardConfig` (immutability makes undo,
+cancellation and "apply live, save through ConfigStore" straightforward).
+"""
+
+from __future__ import annotations
+
+import copy
+import itertools
+from typing import List, Optional, Sequence
+
+from systrail.config.schema import PANEL_TYPES, DashboardConfig, PanelConfig
+from systrail.core import catalog
+
+#: Time ranges offered by the dashboard selector, in seconds.
+RANGES_S = (60, 300, 900, 3600, 21600, 86400)
+
+
+class DashboardEditError(ValueError):
+    """An edit operation was given invalid arguments."""
+
+
+def available_ranges(history_size: int, interval_s: float) -> List[int]:
+    """Ranges that the in-memory history can actually fill (1 minute is always offered)."""
+    capacity = history_size * interval_s
+    ranges = [r for r in RANGES_S if r <= capacity * 1.01]
+    return ranges or [RANGES_S[0]]
+
+
+def clamp_range(range_s: int, history_size: int, interval_s: float) -> int:
+    """The largest available range not above ``range_s`` (or the smallest one)."""
+    ranges = available_ranges(history_size, interval_s)
+    candidates = [r for r in ranges if r <= range_s]
+    return candidates[-1] if candidates else ranges[0]
+
+
+def validate_panel(panel: PanelConfig) -> None:
+    """Raise :class:`DashboardEditError` when ``panel`` cannot be displayed."""
+    if not panel.id:
+        raise DashboardEditError("panel id must not be empty")
+    if panel.type not in PANEL_TYPES:
+        raise DashboardEditError(f"unknown panel type {panel.type!r}")
+    if not 1 <= len(panel.metrics) <= 8:
+        raise DashboardEditError("a panel shows 1 to 8 metrics")
+    unknown = [m for m in panel.metrics if not catalog.has_spec(m)]
+    if unknown:
+        raise DashboardEditError(f"unknown metrics: {', '.join(unknown)}")
+    if not 1 <= panel.width <= 4:
+        raise DashboardEditError("panel width must be 1 to 4 columns")
+
+
+class DashboardModel:
+    """Immutable-style editor of a :class:`DashboardConfig`."""
+
+    def __init__(self, config: DashboardConfig) -> None:
+        self._config = copy.deepcopy(config)
+
+    @property
+    def config(self) -> DashboardConfig:
+        return copy.deepcopy(self._config)
+
+    @property
+    def panels(self) -> List[PanelConfig]:
+        return copy.deepcopy(self._config.panels)
+
+    def index_of(self, panel_id: str) -> int:
+        for i, panel in enumerate(self._config.panels):
+            if panel.id == panel_id:
+                return i
+        raise DashboardEditError(f"no panel {panel_id!r}")
+
+    def new_id(self, base: str = "panel") -> str:
+        """A panel id not used yet (``panel-1``, ``panel-2``...)."""
+        used = {p.id for p in self._config.panels}
+        for n in itertools.count(1):
+            candidate = f"{base}-{n}"
+            if candidate not in used:
+                return candidate
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _replace(self, panels: Sequence[PanelConfig]) -> DashboardConfig:
+        self._config = DashboardConfig(panels=list(panels), columns=self._config.columns,
+                                       range_s=self._config.range_s)
+        return self.config
+
+    def add(self, panel: PanelConfig, index: Optional[int] = None) -> DashboardConfig:
+        validate_panel(panel)
+        if any(p.id == panel.id for p in self._config.panels):
+            raise DashboardEditError(f"duplicate panel id {panel.id!r}")
+        panels = list(self._config.panels)
+        panels.insert(len(panels) if index is None else max(0, min(index, len(panels))),
+                      copy.deepcopy(panel))
+        return self._replace(panels)
+
+    def remove(self, panel_id: str) -> DashboardConfig:
+        index = self.index_of(panel_id)
+        panels = list(self._config.panels)
+        del panels[index]
+        return self._replace(panels)
+
+    def move(self, panel_id: str, offset: int) -> DashboardConfig:
+        """Move a panel ``offset`` positions (negative = towards the top-left)."""
+        index = self.index_of(panel_id)
+        panels = list(self._config.panels)
+        target = max(0, min(len(panels) - 1, index + offset))
+        panel = panels.pop(index)
+        panels.insert(target, panel)
+        return self._replace(panels)
+
+    def update(self, panel: PanelConfig) -> DashboardConfig:
+        """Replace the panel having the same id."""
+        validate_panel(panel)
+        index = self.index_of(panel.id)
+        panels = list(self._config.panels)
+        panels[index] = copy.deepcopy(panel)
+        return self._replace(panels)
+
+    def set_range(self, range_s: int) -> DashboardConfig:
+        if not 30 <= int(range_s) <= 86400:
+            raise DashboardEditError("range must be between 30 s and 24 h")
+        self._config.range_s = int(range_s)
+        return self.config
+
+    def set_columns(self, columns: int) -> DashboardConfig:
+        if not 1 <= int(columns) <= 8:
+            raise DashboardEditError("columns must be between 1 and 8")
+        self._config.columns = int(columns)
+        return self.config
+
+
+def layout_grid(panels: Sequence[PanelConfig], columns: int) -> List[tuple]:
+    """Flow layout of panels into a grid: ``[(panel, row, column, span), ...]``.
+
+    A panel wider than the remaining space of a row starts a new row; widths larger than the
+    number of columns are clamped.
+    """
+    result = []
+    row = col = 0
+    columns = max(1, columns)
+    for panel in panels:
+        span = max(1, min(panel.width, columns))
+        if col + span > columns:
+            row += 1
+            col = 0
+        result.append((panel, row, col, span))
+        col += span
+        if col >= columns:
+            row += 1
+            col = 0
+    return result
