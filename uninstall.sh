@@ -40,6 +40,7 @@ REMOVE_PACKAGES="ask"    # ask | yes | no
 MANIFEST_FILE=""
 PREFIX_OPTION=""
 HAVE_MANIFEST=0
+LANGUAGE_OPT=""
 
 readonly GNOME_UUID="systrail@systrail.local"
 readonly PLASMOID_ID="org.systrail.monitor"
@@ -62,6 +63,8 @@ Usage: ./uninstall.sh [OPTIONS]
       --system            Uninstall a system-wide installation (--system install)
       --prefix DIR        Installation prefix used at install time
       --manifest FILE     Use this manifest instead of the default one
+      --language CODE     Language of the messages: en, fr, de, nl, es, pt, id, zh-Hant, ja,
+                          ru, ko (default: the configured SysTrail language, else the locale)
 
 Only packages recorded by the installer (that were not installed before) can be removed, and
 only after confirmation. Without a manifest, the default installation paths are cleaned.
@@ -71,13 +74,13 @@ EOF
 on_error() {
     local status=$? line="$1" command="$2"
     trap - ERR
-    error "uninstallation failed at line ${line} (exit status ${status}): ${command}"
-    note "Re-run with --verbose for details; the script can safely be run again."
+    error "$(t "uninstallation failed at line {line} (exit status {status}): {command}" line="${line}" status="${status}" command="${command}")"
+    note "$(t "Re-run with --verbose for details; the script can safely be run again.")"
     exit "${status}"
 }
 
 trap 'on_error "${LINENO}" "${BASH_COMMAND}"' ERR
-trap 'echo >&2; error "interrupted"; exit 130' INT TERM
+trap 'echo >&2; error "$(t "interrupted")"; exit 130' INT TERM
 
 parse_args() {
     while (($#)); do
@@ -92,14 +95,18 @@ parse_args() {
             --keep-packages) REMOVE_PACKAGES="no" ;;
             --system) SYSTEM_MODE=1 ;;
             --prefix)
-                [[ -n "${2:-}" ]] || die "option --prefix requires a value" 2
+                [[ -n "${2:-}" ]] || die "$(t "option --prefix requires a value")" 2
                 PREFIX="$2"; shift ;;
             --prefix=*) PREFIX="${1#*=}" ;;
             --manifest)
-                [[ -n "${2:-}" ]] || die "option --manifest requires a value" 2
+                [[ -n "${2:-}" ]] || die "$(t "option --manifest requires a value")" 2
                 MANIFEST_FILE="$2"; shift ;;
             --manifest=*) MANIFEST_FILE="${1#*=}" ;;
-            *) die "unknown option: $1 (see --help)" 2 ;;
+            --language)
+                [[ -n "${2:-}" ]] || die "option --language requires a value" 2
+                LANGUAGE_OPT="$2"; shift ;;
+            --language=*) LANGUAGE_OPT="${1#*=}" ;;
+            *) die "$(t "unknown option: {option} (see --help)" option="$1")" 2 ;;
         esac
         shift
     done
@@ -126,7 +133,7 @@ fs_run() {
 remove_path() {
     local path="$1" privilege="${2:-}"
     if ! safe_path "${path}"; then
-        warn "refusing to delete suspicious path: ${path}"
+        warn "$(t "refusing to delete suspicious path: {path}" path="${path}")"
         return 0
     fi
     if [[ "${DRY_RUN}" != 1 && ! -e "${path}" && ! -L "${path}" ]]; then
@@ -139,7 +146,7 @@ remove_path() {
         fs_run rm -rf -- "${path}"
     fi
     if [[ "${DRY_RUN}" != 1 ]]; then
-        success "removed ${path}"
+        success "$(t "removed {path}" path="${path}")"
     fi
 }
 
@@ -154,7 +161,7 @@ load_manifest() {
     [[ -n "${MANIFEST_FILE}" ]] || MANIFEST_FILE="${MANIFEST_PATH}"
     if [[ -r "${MANIFEST_FILE}" ]]; then
         HAVE_MANIFEST=1
-        info "using the install manifest ${MANIFEST_FILE}"
+        info "$(t "using the install manifest {manifest}" manifest="${MANIFEST_FILE}")"
         # The header records the mode and prefix used at install time ("# mode: user prefix=...").
         local mode_line prefix
         mode_line="$(grep -m1 '^# mode: ' "${MANIFEST_FILE}" || true)"
@@ -166,7 +173,7 @@ load_manifest() {
             PREFIX="${prefix}"
         fi
     else
-        warn "no install manifest found (${MANIFEST_FILE}); cleaning the default locations"
+        warn "$(t "no install manifest found ({manifest}); cleaning the default locations" manifest="${MANIFEST_FILE}")"
     fi
 }
 
@@ -178,7 +185,7 @@ entries() {
 }
 
 stop_instance() {
-    section "Stopping SysTrail"
+    section "$(t "Stopping SysTrail")"
     local unit pattern
     while IFS= read -r unit; do
         [[ -n "${unit}" ]] || continue
@@ -190,14 +197,14 @@ stop_instance() {
         return 0
     fi
     if have pkill && pkill -f -- "${pattern}" 2>/dev/null; then
-        success "stopped the running instance"
+        success "$(t "stopped the running instance")"
     else
-        info "no running instance"
+        info "$(t "no running instance")"
     fi
 }
 
 remove_desktop_integration() {
-    section "Desktop integration"
+    section "$(t "Desktop integration")"
     local uuid id tool="" path
     # GNOME extensions enabled by the installer (AppIndicator support) are disabled again;
     # SysTrail's own extension is disabled then deleted.
@@ -226,7 +233,7 @@ remove_desktop_integration() {
         if [[ "${DRY_RUN}" == 1 ]] || "${tool}" --type Plasma/Applet --show "${id}" >/dev/null 2>&1; then
             local -a scope=()
             [[ "${SYSTEM_MODE}" == 1 ]] && scope=(--global)
-            fs_run "${tool}" "${scope[@]}" --type Plasma/Applet --remove "${id}" || warn "could not remove the Plasma widget ${id}"
+            fs_run "${tool}" "${scope[@]}" --type Plasma/Applet --remove "${id}" || warn "$(t "could not remove the Plasma widget {id}" id="${id}")"
         fi
     done
 
@@ -248,7 +255,7 @@ remove_desktop_integration() {
 }
 
 remove_files() {
-    section "Application files"
+    section "$(t "Application files")"
     local path
     local -a files=() dirs=() venvs=()
     mapfile -t files < <(entries file)
@@ -280,40 +287,41 @@ remove_sensor_access() {
     mapfile -t memberships < <(entries usergroup)
     mapfile -t groups < <(entries group)
     if [[ "${HAVE_MANIFEST}" == 0 ]]; then
-        [[ -e "${RAPL_RULE_PATH}" ]] && rules=("${RAPL_RULE_PATH}")
-        [[ -e "${DRIVETEMP_CONF_PATH}" ]] && modules=("${DRIVETEMP_CONF_PATH}")
+        # Existence is checked below SYSTRAIL_ROOT (test override), like the other probes.
+        [[ -e "${SYSTRAIL_ROOT:-}${RAPL_RULE_PATH}" ]] && rules=("${RAPL_RULE_PATH}")
+        [[ -e "${SYSTRAIL_ROOT:-}${DRIVETEMP_CONF_PATH}" ]] && modules=("${DRIVETEMP_CONF_PATH}")
     fi
     if ((${#rules[@]} + ${#modules[@]} + ${#memberships[@]} + ${#groups[@]} == 0)); then
         return 0
     fi
-    section "Sensor access"
+    section "$(t "Sensor access")"
     local path entry user group
     for path in "${rules[@]}"; do
         remove_path "${path}" root
     done
     if ((${#rules[@]})); then
-        as_root udevadm control --reload || warn "udevadm control --reload failed"
+        as_root udevadm control --reload || warn "$(t "udevadm control --reload failed")"
         as_root udevadm trigger --subsystem-match=powercap --action=change || true
-        note "RAPL counters return to root-only access after the next reboot or module reload."
+        note "$(t "RAPL counters return to root-only access after the next reboot or module reload.")"
     fi
     for path in "${modules[@]}"; do
         remove_path "${path}" root
-        note "drivetemp will no longer be loaded at boot (it stays loaded until reboot)."
+        note "$(t "drivetemp will no longer be loaded at boot (it stays loaded until reboot).")"
     done
     for entry in "${memberships[@]}"; do
         user="${entry%%:*}"
         group="${entry#*:}"
-        as_root gpasswd -d "${user}" "${group}" || warn "could not remove ${user} from ${group}"
+        as_root gpasswd -d "${user}" "${group}" || warn "$(t "could not remove {user} from {group}" user="${user}" group="${group}")"
     done
     for group in "${groups[@]}"; do
-        if ask_yes_no "Delete the system group '${group}' created by the installer?" y; then
-            as_root groupdel "${group}" || warn "could not delete the group ${group}"
+        if ask_yes_no "$(t "Delete the system group '{group}' created by the installer?" group="${group}")" y; then
+            as_root groupdel "${group}" || warn "$(t "could not delete the group {group}" group="${group}")"
         fi
     done
 }
 
 remove_config() {
-    section "User configuration"
+    section "$(t "User configuration")"
     local -a configs=()
     mapfile -t configs < <(entries config)
     ((${#configs[@]})) || configs=("${CONFIG_DIR}")
@@ -321,10 +329,10 @@ remove_config() {
     case "${CONFIG_POLICY}" in
         purge) remove=1 ;;
         keep) remove=0 ;;
-        *) if ask_yes_no "Delete your SysTrail configuration (${configs[*]})?" n; then remove=1; fi ;;
+        *) if ask_yes_no "$(t "Delete your SysTrail configuration ({configs})?" configs="${configs[*]}")" n; then remove=1; fi ;;
     esac
     if [[ "${remove}" == 0 ]]; then
-        info "configuration kept: ${configs[*]}"
+        info "$(t "configuration kept: {configs}" configs="${configs[*]}")"
         return 0
     fi
     for path in "${configs[@]}"; do
@@ -338,7 +346,7 @@ remove_packages() {
     if ((${#entries_pkg[@]} == 0)); then
         return 0
     fi
-    section "Distribution packages"
+    section "$(t "Distribution packages")"
     local entry manager name
     local -A by_manager=()
     for entry in "${entries_pkg[@]}"; do
@@ -349,28 +357,28 @@ remove_packages() {
     for manager in "${!by_manager[@]}"; do
         note "${manager}: ${by_manager[${manager}]}"
     done
-    note "These packages were installed by the SysTrail installer (packages that were already"
-    note "present are never listed). Other software may have started to depend on them."
+    note "$(t "These packages were installed by the SysTrail installer (packages that were already")"
+    note "$(t "present are never listed). Other software may have started to depend on them.")"
     local remove=0
     case "${REMOVE_PACKAGES}" in
         yes) remove=1 ;;
         no) remove=0 ;;
-        *) if ask_yes_no "Remove these packages?" n; then remove=1; fi ;;
+        *) if ask_yes_no "$(t "Remove these packages?")" n; then remove=1; fi ;;
     esac
     if [[ "${remove}" == 0 ]]; then
-        info "packages kept"
+        info "$(t "packages kept")"
         return 0
     fi
     local -a cmd pkgs
     for manager in "${!by_manager[@]}"; do
         read -r -a pkgs <<<"${by_manager[${manager}]}"
-        mapfile -t cmd < <(pkg_remove_cmd "${manager}" "${pkgs[@]}") || { warn "unknown package manager ${manager}"; continue; }
-        as_root "${cmd[@]}" || warn "${manager} could not remove some packages"
+        mapfile -t cmd < <(pkg_remove_cmd "${manager}" "${pkgs[@]}") || { warn "$(t "unknown package manager {manager}" manager="${manager}")"; continue; }
+        as_root "${cmd[@]}" || warn "$(t "{manager} could not remove some packages" manager="${manager}")"
     done
 }
 
 finish() {
-    section "Done"
+    section "$(t "Done")"
     if [[ "${HAVE_MANIFEST}" == 1 ]]; then
         if [[ "${DRY_RUN}" == 1 ]]; then
             run rm -f -- "${MANIFEST_FILE}"
@@ -390,17 +398,31 @@ finish() {
     if [[ "${DRY_RUN}" != 1 && -d "${user_app}" ]]; then
         rmdir -- "${user_app}" 2>/dev/null || true
     fi
-    success "SysTrail has been uninstalled"
+    success "$(t "SysTrail has been uninstalled")"
+}
+
+# select_language - message language: --language, else the interface language configured in
+# SysTrail (unless "auto"), else the locale's.
+select_language() {
+    local code="${LANGUAGE_OPT}"
+    if [[ -z "${code}" || "${code}" == auto ]]; then
+        code="$(configured_language "${CONFIG_DIR}/config.json")"
+    fi
+    if ! is_language_code "${code}"; then
+        code="$(language_from_locale)"
+    fi
+    i18n_load "${code}"
 }
 
 main() {
     parse_args "$@"
     PREFIX_OPTION="${PREFIX}"
     compute_paths
+    select_language
     load_manifest
     # The manifest header may have changed the mode or the prefix: derive the paths again.
     compute_paths
-    [[ "${DRY_RUN}" == 1 ]] && info "dry run: nothing will be changed"
+    [[ "${DRY_RUN}" == 1 ]] && info "$(t "dry run: nothing will be changed")"
 
     stop_instance
     remove_desktop_integration

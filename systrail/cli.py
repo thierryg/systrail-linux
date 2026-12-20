@@ -346,7 +346,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     def tts_probe() -> str:
         from systrail.alerting import available_tts_engines
-        engines = available_tts_engines()
+        engines = available_tts_engines(cfg=_store(args).load().voice)
         if not engines:
             raise SysTrailError(tr("no text-to-speech engine (install Piper, Kokoro or espeak-ng)"))
         return ", ".join(engines)

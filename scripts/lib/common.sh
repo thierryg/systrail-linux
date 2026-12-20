@@ -2,8 +2,9 @@
 # -----------------------------------------------------------------------------------------------
 # SysTrail - shared shell library for install.sh and uninstall.sh.
 #
-# Provides: terminal output helpers (colored only on a TTY), a dry-run aware command executor,
-# interactive yes/no prompts honoring --yes, platform detection (distribution, desktop
+# Provides: terminal output helpers (colored only on a TTY), message translation (t) from the
+# application's JSON catalogs, a dry-run aware command executor, localized yes/no prompts
+# honoring --yes, platform detection (distribution, desktop
 # environment, display server) and the install manifest primitives.
 #
 # This file is sourced, never executed. It expects the caller to have enabled
@@ -111,7 +112,7 @@ as_root() {
         run "$@"
     else
         if [[ "${DRY_RUN}" != 1 ]] && ! have sudo; then
-            die "root privileges are required for '$1' but sudo is not installed"
+            die "$(t "root privileges are required for '{option}' but sudo is not installed" option="$1")"
         fi
         run sudo "$@"
     fi
@@ -133,7 +134,7 @@ write_file() {
 render_template() {
     local src="$1" dest="$2" content pair key value
     shift 2
-    [[ -r "${src}" ]] || die "template not found: ${src}"
+    [[ -r "${src}" ]] || die "$(t "template not found: {src}" src="${src}")"
     content="$(<"${src}")"$'\n'
     for pair in "$@"; do
         key="${pair%%=*}"
@@ -143,29 +144,247 @@ render_template() {
     write_file "${dest}" "${content}"
 }
 
+# --- internationalization ---------------------------------------------------------------------
+#
+# User-facing messages go through t, backed by the same JSON catalogs as the application
+# (systrail/i18n/locales/<code>.json). Message keys are the US English source strings; dynamic
+# parts use named placeholders written {name}, exactly like the Python tr() keys, so that the
+# translations may reorder them:
+#
+#     info "$(t "Piper voice {voice} installed" voice="${name}")"
+#
+# Keys must be literal double-quoted strings without shell expansions: tools/extract_strings.py
+# collects them from install.sh, uninstall.sh and scripts/lib/*.sh. i18n_load loads a catalog
+# with a single call to the system python3; without python3 or without the catalog every
+# message silently stays in English. Developer output (debug, [dry-run] lines, --help) is not
+# translated.
+
+# SysTrail language codes in display order, and their native names (systrail.i18n.LANGUAGES).
+LANGUAGE_CODES=(en fr de nl es pt id zh-Hant ja ru ko)
+declare -gA LANGUAGE_NAMES=(
+    [en]="English"
+    [fr]="Français"
+    [de]="Deutsch"
+    [nl]="Nederlands"
+    [es]="Español"
+    [pt]="Português"
+    [id]="Bahasa Indonesia"
+    [zh-Hant]="繁體中文"
+    [ja]="日本語"
+    [ru]="Русский"
+    [ko]="한국어"
+)
+
+# Loaded catalog: English source string -> translation.
+declare -gA I18N_MESSAGES=()
+I18N_LANGUAGE="en"
+# Accepted yes/no answers. i18n_load replaces them with the _YES/_NO sets of systrail/wizard.py
+# (single source of truth); these built-in sets are only the fallback without python3.
+YES_WORDS=(y yes o oui j ja s si sí sim)
+NO_WORDS=(n no non nein nee nao não)
+
+# Maximum number of invalid answers before a question falls back to its default, so that a
+# broken input stream can never loop forever (same bound as the setup wizard).
+MAX_ATTEMPTS=10
+
+# language_from_locale [LOCALE] - SysTrail language code from a POSIX locale (LANG).
+language_from_locale() {
+    local loc="${1:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en_US}}}}" lang region
+    loc="${loc%%.*}"; loc="${loc%%@*}"
+    lang="${loc%%_*}"; region="${loc#*_}"
+    case "${lang}" in
+        zh) if [[ "${region}" =~ ^(TW|HK|MO)$ ]]; then echo zh-Hant; else echo en; fi ;;
+        en|fr|de|nl|es|pt|id|ja|ru|ko) echo "${lang}" ;;
+        *) echo en ;;
+    esac
+}
+
+# is_language_code CODE - true for one of the 11 supported language codes.
+is_language_code() {
+    [[ -n "${1:-}" && -n "${LANGUAGE_NAMES[$1]+set}" ]]
+}
+
+# language_label CODE - "Français (fr)".
+language_label() {
+    printf '%s (%s)' "${LANGUAGE_NAMES[$1]-$1}" "$1"
+}
+
+# parse_language_choice ANSWER - print the language code for a menu number (1-11) or a code
+# (case-insensitive); return 1 when the answer matches nothing.
+parse_language_choice() {
+    local answer="${1,,}" code
+    answer="${answer//[[:space:]]/}"
+    [[ -n "${answer}" ]] || return 1
+    if [[ "${answer}" =~ ^[0-9]+$ ]]; then
+        if ((10#${answer} >= 1 && 10#${answer} <= ${#LANGUAGE_CODES[@]})); then
+            printf '%s' "${LANGUAGE_CODES[10#${answer} - 1]}"
+            return 0
+        fi
+        return 1
+    fi
+    for code in "${LANGUAGE_CODES[@]}"; do
+        if [[ "${answer}" == "${code,,}" ]]; then
+            printf '%s' "${code}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# i18n_source_root - directory holding the systrail/ source tree (catalogs and wizard.py).
+i18n_source_root() {
+    printf '%s' "${SYSTRAIL_SOURCE_ROOT:-${SCRIPT_DIR:-.}}"
+}
+
+# i18n_load CODE - load the catalog of CODE and the wizard's yes/no answer sets.
+# Never fails: on any problem the messages stay in English and the built-in answers are used.
+i18n_load() {
+    local code="${1:-en}" root kind key value
+    local -a yes=() no=()
+    is_language_code "${code}" || code="en"
+    I18N_MESSAGES=()
+    I18N_LANGUAGE="${code}"
+    have python3 || return 0
+    root="$(i18n_source_root)"
+    # Records are "kind NUL key NUL value NUL": m = message, y / n = yes / no answer.
+    while IFS= read -r -d '' kind && IFS= read -r -d '' key && IFS= read -r -d '' value; do
+        case "${kind}" in
+            m) I18N_MESSAGES["${key}"]="${value}" ;;
+            y) yes+=("${key}") ;;
+            n) no+=("${key}") ;;
+        esac
+    done < <(python3 - "${root}/systrail/i18n/locales" "${code}" "${root}/systrail/wizard.py" \
+                 2>/dev/null <<'PY' || true
+import ast
+import json
+import sys
+
+locales, code, wizard = sys.argv[1:4]
+
+
+def emit(kind, key, value=""):
+    if "\0" not in key + value:
+        sys.stdout.write(kind + "\0" + key + "\0" + value + "\0")
+
+
+if code != "en":
+    try:
+        with open(f"{locales}/{code}.json", encoding="utf-8") as handle:
+            messages = json.load(handle).get("messages", {})
+    except (OSError, ValueError, AttributeError):
+        messages = {}
+    for key, value in messages.items():
+        if isinstance(key, str) and isinstance(value, str) and value:
+            emit("m", key, value)
+try:
+    with open(wizard, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 \
+                and isinstance(node.targets[0], ast.Name) and node.targets[0].id in ("_YES", "_NO"):
+            kind = "y" if node.targets[0].id == "_YES" else "n"
+            for word in sorted(ast.literal_eval(node.value)):
+                emit(kind, word)
+except (OSError, SyntaxError, ValueError):
+    pass
+PY
+    )
+    if ((${#yes[@]} && ${#no[@]})); then
+        YES_WORDS=("${yes[@]}")
+        NO_WORDS=("${no[@]}")
+    fi
+}
+
+# configured_language FILE - "language" of a SysTrail config.json ("" when absent or unreadable).
+configured_language() {
+    if [[ ! -r "$1" ]] || ! have python3; then
+        return 0
+    fi
+    python3 - "$1" 2>/dev/null <<'PY' || true
+import json
+import sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as handle:
+        value = json.load(handle).get("language", "")
+except (OSError, ValueError, AttributeError):
+    value = ""
+print(value if isinstance(value, str) else "")
+PY
+}
+
+# t KEY [NAME=VALUE...] - print the translation of KEY (KEY itself when untranslated) with
+# every {NAME} placeholder replaced by VALUE. No trailing newline.
+t() {
+    local text="${I18N_MESSAGES[$1]-$1}" pair
+    shift
+    for pair in "$@"; do
+        text="${text//"{${pair%%=*}}"/"${pair#*=}"}"
+    done
+    printf '%s' "${text}"
+}
+
 # --- prompts -----------------------------------------------------------------------------------
 
+# prompts_enabled - true when questions are really asked: not --yes, and stdin is a terminal
+# (or SYSTRAIL_FORCE_PROMPTS=1, which reads the answers from a non-terminal stdin, for
+# scripted runs and tests). Otherwise every question takes its default without blocking.
+prompts_enabled() {
+    [[ "${ASSUME_YES}" != 1 ]] && { [[ -t 0 ]] || [[ "${SYSTRAIL_FORCE_PROMPTS:-0}" == 1 ]]; }
+}
+
+# prompt_read PROMPT - print PROMPT, read one line into REPLY_TEXT; return 1 at end of input.
+# When stdin is not a terminal the answer is echoed, so that logs read like a terminal session.
+prompt_read() {
+    REPLY_TEXT=""
+    printf '%s' "$1"
+    if ! IFS= read -r REPLY_TEXT; then
+        [[ -t 0 ]] || printf '\n'
+        REPLY_TEXT=""
+        return 1
+    fi
+    [[ -t 0 ]] || printf '%s\n' "${REPLY_TEXT}"
+    return 0
+}
+
+# answer_is_yes ANSWER / answer_is_no ANSWER - membership in the localized answer sets
+# (case-insensitive).
+answer_is_yes() {
+    local word answer="${1,,}"
+    for word in "${YES_WORDS[@]}"; do [[ "${answer}" == "${word,,}" ]] && return 0; done
+    return 1
+}
+answer_is_no() {
+    local word answer="${1,,}"
+    for word in "${NO_WORDS[@]}"; do [[ "${answer}" == "${word,,}" ]] && return 0; done
+    return 1
+}
+
 # ask_yes_no QUESTION DEFAULT(y|n) - return 0 for yes, 1 for no.
-# With ASSUME_YES=1, or without a terminal on stdin, the default is returned without asking,
-# so unattended runs (CI, tests, pipes) never block.
+# The hint ("[Y/n]", "[O/n]" in French...) and the accepted answers are the setup wizard's.
+# When prompts are disabled (--yes, no terminal), the default is returned without asking, so
+# unattended runs (CI, tests, pipes) never block; end of input also selects the default.
 ask_yes_no() {
-    local question="$1" default="${2:-y}" hint answer
-    if [[ "${default}" == y ]]; then hint="[Y/n]"; else hint="[y/N]"; fi
-    if [[ "${ASSUME_YES}" == 1 || ! -t 0 ]]; then
-        printf '%s %s %s\n' "${question}" "${hint}" "$([[ "${default}" == y ]] && echo yes || echo no)"
+    local question="$1" default="${2:-y}" hint answer attempt
+    if [[ "${default}" == y ]]; then hint="$(t "[Y/n]")"; else hint="$(t "[y/N]")"; fi
+    if ! prompts_enabled; then
+        if [[ "${default}" == y ]]; then answer="$(t "yes")"; else answer="$(t "no")"; fi
+        printf '%s %s %s\n' "${question}" "${hint}" "${answer}"
         [[ "${default}" == y ]]
         return
     fi
-    while true; do
-        read -r -p "${question} ${hint} " answer || answer=""
-        answer="${answer,,}"
-        case "${answer}" in
-            "") [[ "${default}" == y ]]; return ;;
-            y|yes|o|oui|j|ja|s|si|sí|sim) return 0 ;;
-            n|no|non|nein|nee|nao|não) return 1 ;;
-            *) echo "Please answer yes or no." ;;
-        esac
+    for ((attempt = 0; attempt < MAX_ATTEMPTS; attempt++)); do
+        prompt_read "${question} ${hint} " || { [[ "${default}" == y ]]; return; }
+        REPLY_TEXT="${REPLY_TEXT//[[:space:]]/}"
+        if [[ -z "${REPLY_TEXT}" ]]; then
+            [[ "${default}" == y ]]
+            return
+        fi
+        answer_is_yes "${REPLY_TEXT}" && return 0
+        answer_is_no "${REPLY_TEXT}" && return 1
+        printf '%s\n' "$(t "Please answer yes or no.")"
     done
+    warn "$(t "Too many invalid answers")"
+    [[ "${default}" == y ]]
 }
 
 # --- platform detection ---------------------------------------------------------------------------
@@ -363,7 +582,7 @@ manifest_add() {
         printf '[dry-run] manifest += %s\n' "${line}"
         return 0
     fi
-    [[ -n "${MANIFEST:-}" ]] || die "internal error: manifest not initialized"
+    [[ -n "${MANIFEST:-}" ]] || die "$(t "internal error: manifest not initialized")"
     if ! grep -qxF -- "${line}" "${MANIFEST}" 2>/dev/null; then
         printf '%s\n' "${line}" >>"${MANIFEST}"
     fi

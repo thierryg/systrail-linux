@@ -452,7 +452,7 @@ def test_application_steps_in_user_space(env):
     result = env.install()
     lines = dry_lines(result)
     venv = env.home / ".local/share/systrail/venv"
-    assert f"python3 -m venv --system-site-packages {venv}" in lines
+    assert f"/usr/bin/python3 -m venv --system-site-packages {venv}" in lines
     assert any(line.startswith(f"{venv}/bin/python -m pip install --upgrade {ROOT}") for line in lines)
     assert f"ln -sfn {venv}/bin/systrail {env.home}/.local/bin/systrail" in lines
     assert any(line.endswith(f"{env.home}/.local/share/applications/systrail.desktop") for line in lines)
@@ -512,7 +512,7 @@ def test_no_start(env):
 def test_system_mode_uses_sudo_and_usr_local(env):
     result = env.install("--system")
     lines = dry_lines(result)
-    assert "sudo python3 -m venv --system-site-packages /usr/local/share/systrail/venv" in lines
+    assert "sudo /usr/bin/python3 -m venv --system-site-packages /usr/local/share/systrail/venv" in lines
     assert "sudo ln -sfn /usr/local/share/systrail/venv/bin/systrail /usr/local/bin/systrail" in lines
     assert f"manifest {env.home}/.local/share/systrail/install-manifest-system" in lines
     # The autostart entry and the wizard stay per-user, without sudo.
@@ -524,7 +524,7 @@ def test_system_mode_uses_sudo_and_usr_local(env):
 def test_custom_prefix(env):
     prefix = env.tmp / "opt"
     lines = dry_lines(env.install("--prefix", str(prefix)))
-    assert f"python3 -m venv --system-site-packages {prefix}/share/systrail/venv" in lines
+    assert f"/usr/bin/python3 -m venv --system-site-packages {prefix}/share/systrail/venv" in lines
     assert f"manifest {prefix}/share/systrail/install-manifest" in lines
 
 

@@ -49,6 +49,32 @@ piper_voice_for() {
     printf '%s' "${PIPER_VOICES[$1]-}"
 }
 
+# SysTrail language code -> default Kokoro v1.0 voice, for the languages Kokoro speaks (kept in
+# sync with KOKORO_LANGUAGES in systrail/alerting/tts.py; a test checks it). Other languages
+# are read by espeak-ng when Piper has no voice for them.
+declare -gA KOKORO_VOICES=(
+    [en]="af_heart"
+    [fr]="ff_siwis"
+    [es]="ef_dora"
+    [pt]="pf_dora"
+    [ja]="jf_alpha"
+    [zh-Hant]="zf_xiaobei"
+)
+
+# tts_engine_for LANG - engine that will speak LANG after a full voice installation:
+# "piper:<voice name>", else "kokoro:<voice>", else "espeak".
+tts_engine_for() {
+    local spec
+    spec="$(piper_voice_for "$1")"
+    if [[ -n "${spec}" ]]; then
+        printf 'piper:%s' "$(piper_voice_name "${spec}")"
+    elif [[ -n "${KOKORO_VOICES[$1]-}" ]]; then
+        printf 'kokoro:%s' "${KOKORO_VOICES[$1]}"
+    else
+        printf 'espeak'
+    fi
+}
+
 # piper_voice_name SPEC - "en/en_US/lessac/medium" -> "en_US-lessac-medium".
 piper_voice_name() {
     local spec="$1" lang locale name quality
@@ -60,18 +86,6 @@ piper_voice_name() {
 # piper_voice_url SPEC EXT - URL of the model (EXT=onnx) or its config (EXT=onnx.json).
 piper_voice_url() {
     printf '%s/%s/%s.%s' "${PIPER_BASE_URL}" "$1" "$(piper_voice_name "$1")" "$2"
-}
-
-# language_from_locale [LOCALE] - SysTrail language code from a POSIX locale (LANG).
-language_from_locale() {
-    local loc="${1:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en_US}}}}" lang region
-    loc="${loc%%.*}"; loc="${loc%%@*}"
-    lang="${loc%%_*}"; region="${loc#*_}"
-    case "${lang}" in
-        zh) if [[ "${region}" =~ ^(TW|HK|MO)$ ]]; then echo zh-Hant; else echo en; fi ;;
-        en|fr|de|nl|es|pt|id|ja|ru|ko) echo "${lang}" ;;
-        *) echo en ;;
-    esac
 }
 
 # remote_size URL - print the Content-Length of URL in bytes (empty when unknown).
@@ -101,24 +115,24 @@ download_file() {
         printf '[dry-run] download %s -> %s\n' "${url}" "${dest}"
         return 0
     fi
-    have curl || { warn "curl is not installed; cannot download ${url}"; return 1; }
+    have curl || { warn "$(t "curl is not installed; cannot download {url}" url="${url}")"; return 1; }
     mkdir -p -- "$(dirname -- "${dest}")"
     tmp="${dest}.part"
     if ! curl -fL --retry 3 --connect-timeout 20 --progress-bar -o "${tmp}" "${url}"; then
         rm -f -- "${tmp}"
-        warn "download failed: ${url}"
+        warn "$(t "download failed: {url}" url="${url}")"
         return 1
     fi
     if [[ ! -s "${tmp}" ]]; then
         rm -f -- "${tmp}"
-        warn "downloaded file is empty: ${url}"
+        warn "$(t "downloaded file is empty: {url}" url="${url}")"
         return 1
     fi
     if [[ -n "${sha}" ]]; then
         actual="$(sha256sum "${tmp}" | awk '{print $1}')"
         if [[ "${actual}" != "${sha}" ]]; then
             rm -f -- "${tmp}"
-            warn "checksum mismatch for ${url} (expected ${sha}, got ${actual})"
+            warn "$(t "checksum mismatch for {url} (expected {sha}, got {actual})" url="${url}" sha="${sha}" actual="${actual}")"
             return 1
         fi
         debug "sha256 verified: ${dest}"
