@@ -10,6 +10,8 @@
 #   venv          virtual environment support (venv + ensurepip)
 #   qt            Qt binding for the tray (older releases)
 #   qt-pyside6    Qt binding on releases shipping PySide6 packages (see use_pyside6)
+#   qt-l10n       Qt's own translations (qtbase_<lang>: standard dialog texts), Qt 5
+#   qt-l10n-pyside6  the same for Qt 6 (releases using qt-pyside6)
 #   notify        notify-send (libnotify) for desktop notifications
 #   sound         audio players for the soft beep (pw-play / paplay / aplay)
 #   tts           espeak-ng, the always-available text-to-speech fallback
@@ -31,7 +33,7 @@ fi
 _SYSTRAIL_PACKAGES_SH=1
 
 # Components installed for every desktop, in installation order.
-PKG_COMPONENTS=(python venv qt notify sound tts hwtools)
+PKG_COMPONENTS=(python venv qt qt-l10n notify sound tts hwtools)
 
 declare -gA PKG_MAP=(
     # --- Debian ---------------------------------------------------------------------------
@@ -39,6 +41,8 @@ declare -gA PKG_MAP=(
     [debian:venv]="python3-venv python3-pip"
     [debian:qt]="python3-pyqt5 python3-pyqt5.qtsvg"
     [debian:qt-pyside6]="python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-pyside6.qtsvg"
+    [debian:qt-l10n]="qttranslations5-l10n"
+    [debian:qt-l10n-pyside6]="qt6-translations-l10n"
     [debian:notify]="libnotify-bin"
     [debian:sound]="pulseaudio-utils alsa-utils"
     [debian:tts]="espeak-ng"
@@ -52,6 +56,8 @@ declare -gA PKG_MAP=(
     [ubuntu:venv]="python3-venv python3-pip"
     [ubuntu:qt]="python3-pyqt5 python3-pyqt5.qtsvg"
     [ubuntu:qt-pyside6]="python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-pyside6.qtsvg"
+    [ubuntu:qt-l10n]="qttranslations5-l10n"
+    [ubuntu:qt-l10n-pyside6]="qt6-translations-l10n"
     [ubuntu:notify]="libnotify-bin"
     [ubuntu:sound]="pulseaudio-utils alsa-utils"
     [ubuntu:tts]="espeak-ng"
@@ -65,6 +71,8 @@ declare -gA PKG_MAP=(
     [linuxmint:venv]="python3-venv python3-pip"
     [linuxmint:qt]="python3-pyqt5 python3-pyqt5.qtsvg"
     [linuxmint:qt-pyside6]="python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-pyside6.qtsvg"
+    [linuxmint:qt-l10n]="qttranslations5-l10n"
+    [linuxmint:qt-l10n-pyside6]="qt6-translations-l10n"
     [linuxmint:notify]="libnotify-bin"
     [linuxmint:sound]="pulseaudio-utils alsa-utils"
     [linuxmint:tts]="espeak-ng"
@@ -78,6 +86,8 @@ declare -gA PKG_MAP=(
     [fedora:venv]="python3-pip"
     [fedora:qt]="python3-pyside6"
     [fedora:qt-pyside6]="python3-pyside6"
+    [fedora:qt-l10n]="qt5-qttranslations"
+    [fedora:qt-l10n-pyside6]="qt6-qttranslations"
     [fedora:notify]="libnotify"
     [fedora:sound]="pipewire-utils alsa-utils"
     [fedora:tts]="espeak-ng"
@@ -91,6 +101,8 @@ declare -gA PKG_MAP=(
     [rhel:venv]="python3-pip"
     [rhel:qt]="python3-qt5"
     [rhel:qt-pyside6]="python3-qt5"
+    [rhel:qt-l10n]="qt5-qttranslations"
+    [rhel:qt-l10n-pyside6]="qt5-qttranslations"
     [rhel:notify]="libnotify"
     [rhel:sound]="pipewire-utils alsa-utils"
     [rhel:tts]="espeak-ng"
@@ -104,6 +116,8 @@ declare -gA PKG_MAP=(
     [gentoo:venv]=""
     [gentoo:qt]="dev-python/pyqt5"
     [gentoo:qt-pyside6]="dev-python/pyside6"
+    [gentoo:qt-l10n]="dev-qt/qttranslations:5"
+    [gentoo:qt-l10n-pyside6]="dev-qt/qttranslations:6"
     [gentoo:notify]="x11-libs/libnotify"
     [gentoo:sound]="media-sound/alsa-utils"
     [gentoo:tts]="app-accessibility/espeak-ng"
@@ -137,8 +151,9 @@ packages_for() {
     local distro="$1" version="$2" desktop="$3" component key out="" pkg
     local -A seen=()
     for component in "${PKG_COMPONENTS[@]}"; do
-        if [[ "${component}" == qt ]] && use_pyside6 "${distro}" "${version}"; then
-            component=qt-pyside6
+        if [[ "${component}" == qt || "${component}" == qt-l10n ]] \
+                && use_pyside6 "${distro}" "${version}"; then
+            component="${component}-pyside6"
         fi
         key="${distro}:${component}"
         for pkg in ${PKG_MAP[${key}]-}; do

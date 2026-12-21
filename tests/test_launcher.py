@@ -3,7 +3,7 @@
 The launcher runs in a fake ``$HOME`` holding a fake installation (a recording ``systrail``
 command and a fake virtual environment interpreter whose answers are driven by environment
 variables), with stub commands first in ``PATH`` for everything that touches the session:
-``setsid``, ``sg``, ``gnome-shell``, ``gnome-extensions``, ``gdbus``, ``pgrep``, ``sudo``,
+``setsid``, ``sg``, ``gnome-shell``, ``gnome-extensions``, ``gsettings``, ``gdbus``, ``pgrep``, ``sudo``,
 ``modprobe`` and ``id``. Nothing of the real desktop session is ever executed.
 """
 
@@ -24,7 +24,8 @@ LAUNCHER = ROOT / "load-and-start-systrail.sh"
 BASH = shutil.which("bash")
 pytestmark = pytest.mark.skipif(BASH is None, reason="bash is required")
 
-STUBS = ["setsid", "sg", "gnome-shell", "gdbus", "sudo", "modprobe", "nohup", "pkill"]
+STUBS = ["setsid", "sg", "gnome-shell", "gdbus", "gsettings", "sudo", "modprobe", "nohup", "pkill",
+         "kpackagetool6"]
 
 #: Fake venv interpreter: import check, Qt check and the single-instance ping.
 FAKE_PYTHON = """#!/bin/sh
@@ -253,6 +254,135 @@ def test_known_but_disabled_extension_is_only_enabled(env):
     result = env.source("load_gnome_extension")
     assert "enabled" in result.stdout
     assert not any("--replace" in c for c in env.recorded())
+
+
+# --- GNOME extension verification and repair ----------------------------------------------------------
+UUID = "systrail@systrail.local"
+
+
+def heartbeat(env: Env, age: float = 0.0) -> Path:
+    import json
+    import time
+    folder = env.tmp / "run" / "systrail"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "applet.json"
+    path.write_text(json.dumps({"applet": "gnome", "timestamp": time.time() - age}))
+    return path
+
+
+def toggling_extensions(env: Env, initial: str = "INACTIVE") -> None:
+    """gnome-extensions stub whose state becomes ACTIVE once 'enable' was called."""
+    flag = env.tmp / "enabled"
+    env.stub("gnome-extensions", f'echo "gnome-extensions $*" >> "{env.calls}"\n'
+                                 'if [ "$1" = info ]; then\n'
+                                 f'  if [ -f "{flag}" ]; then echo "State: ACTIVE"; '
+                                 f'else echo "State: {initial}"; fi\nfi\n'
+                                 f'if [ "$1" = enable ]; then touch "{flag}"; fi\n')
+
+
+FAST = {"SYSTRAIL_GNOME_VERIFY_TIMEOUT": "0", "SYSTRAIL_HEARTBEAT_TIMEOUT": "0"}
+
+
+def test_heartbeat_present_and_absent(env):
+    result = env.source("GNOME_EXT_ACTIVE=1; check_gnome_heartbeat", extra=FAST)
+    assert "✗ no heartbeat from the GNOME extension" in result.stdout
+    assert "tray icons stay visible" in result.stdout
+    path = heartbeat(env)
+    result = env.source("GNOME_EXT_ACTIVE=1; check_gnome_heartbeat", extra=FAST)
+    assert f"✓ the GNOME extension draws the live curves (heartbeat {path})" in result.stdout
+    heartbeat(env, age=120)                                       # stale
+    result = env.source("GNOME_EXT_ACTIVE=1; check_gnome_heartbeat", extra=FAST)
+    assert "✗ no heartbeat" in result.stdout
+    result = env.source("GNOME_EXT_ACTIVE=0; check_gnome_heartbeat", extra=FAST)
+    assert "heartbeat" not in result.stdout                       # not checked when inactive
+
+
+def test_running_instance_with_active_extension_checks_everything(env):
+    env.extension()
+    heartbeat(env)
+    result = env.run("--quiet", extra={**FAST, "FAKE_GNOME_EXT_STATE": "ACTIVE", "FAKE_PIDS": "42"})
+    log = (env.home / ".local/state/systrail/launcher.log").read_text()
+    assert "✓ installed:" in log and "✓ SysTrail GNOME extension: ACTIVE" in log
+    assert "✓ the GNOME extension draws the live curves" in log
+    assert "only used as a fallback" in log
+    assert result.returncode == 0
+
+
+def test_disabled_extension_is_asked_then_enabled(env):
+    env.extension()
+    toggling_extensions(env)
+    result = subprocess.run([BASH, str(LAUNCHER), "--no-shell-reload"], input="o\n",
+                            env=env.environ({**FAST, "SYSTRAIL_FORCE_PROMPTS": "1",
+                                             "LANG": "fr_FR.UTF-8"}),
+                            capture_output=True, text=True, timeout=60)
+    assert "[O/n] o" in result.stdout, result.stdout
+    assert f"gnome-extensions enable {UUID}" in env.recorded()
+    assert "✓" in result.stdout and "ACTIVE" in result.stdout
+
+
+def test_disabled_extension_answer_no_keeps_tray_icons(env):
+    env.extension()
+    toggling_extensions(env)
+    result = subprocess.run([BASH, str(LAUNCHER), "--no-shell-reload"], input="n\n",
+                            env=env.environ({**FAST, "SYSTRAIL_FORCE_PROMPTS": "1"}),
+                            capture_output=True, text=True, timeout=60)
+    assert "✗ the SysTrail GNOME extension is disabled" in result.stdout
+    assert f"gnome-extensions enable {UUID}" not in env.recorded()
+    assert "tray icons are used" in result.stdout
+
+
+def test_quiet_only_logs_a_disabled_extension(env):
+    env.extension()
+    toggling_extensions(env)
+    env.run("--quiet", extra=FAST)
+    log = (env.home / ".local/state/systrail/launcher.log").read_text()
+    assert "is disabled" in log and "--quiet" in log
+    assert f"gnome-extensions enable {UUID}" not in env.recorded()
+    assert not any("--replace" in c for c in env.recorded())
+
+
+def test_yes_and_option_enable_without_asking(env):
+    env.extension()
+    toggling_extensions(env)
+    result = env.run("--yes", "--no-shell-reload", extra=FAST)
+    assert "[Y/n]" in result.stdout and f"gnome-extensions enable {UUID}" in env.recorded()
+    env.calls.unlink()
+    (env.tmp / "enabled").unlink()
+    result = env.run("--quiet", "--gnome-extension=yes", "--no-shell-reload", extra=FAST)
+    assert f"gnome-extensions enable {UUID}" in env.recorded()
+
+
+def test_gnome_extension_no_skips_the_step(env):
+    env.extension()
+    toggling_extensions(env)
+    result = env.run("--gnome-extension", "no", extra=FAST)
+    assert "not enabled" in result.stdout
+    assert not any(c.startswith(("gnome-extensions enable", "setsid gnome-shell"))
+                   for c in env.recorded())
+    assert env.run("--gnome-extension=maybe").returncode == 2
+
+
+def test_error_state_is_reported_with_the_journal_hint(env):
+    env.extension()
+    result = env.run("--no-shell-reload", extra={**FAST, "FAKE_GNOME_EXT_STATE": "ERROR"})
+    assert "✗ SysTrail GNOME extension: ERROR" in result.stdout
+    assert "journalctl --user -b -g systrail" in result.stdout
+    assert not any("--replace" in c for c in env.recorded())
+
+
+def test_wayland_fresh_copy_is_pending_next_login(env):
+    env.extension()
+    result = env.run(extra={**FAST, "XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "w-0",
+                            "DISPLAY": ""})
+    assert "active after the next login (Wayland)" in result.stdout
+    assert any(c.startswith("gsettings set org.gnome.shell enabled-extensions") for c in env.recorded())
+    assert not any("--replace" in c for c in env.recorded())
+
+
+def test_reload_then_out_of_date_reports_the_failure(env):
+    env.extension()
+    result = env.source("load_gnome_extension", extra={**FAST, "FAKE_GNOME_EXT_STATE": "OUT OF DATE"})
+    assert "✗ SysTrail GNOME extension: OUT OF DATE" in result.stdout
 
 
 # --- step 5: drivetemp -------------------------------------------------------------------------------------

@@ -12,6 +12,11 @@ All notable changes to this project are documented in this file. The format foll
   from the **Metric curves** menu entry, a left click (`tray.click_action = "curves"`) or
   `systrail curves`; metrics and time window configurable (`tray.curves_metrics`,
   `tray.curves_window_s`).
+- Dashboard tabs: *Overview*, *CPU and memory*, *Storage and network*, *Temperature and
+  power* and *System* (30 default panels, new ones for CPU frequency and time, PSI, GPU, disk
+  activity, network errors, fans, throttling, processes, context switches, uptime, zombies,
+  open files); tabs can be added, renamed, reordered and removed in edit mode, panels moved
+  between tabs; the last tab used is remembered; older configurations are migrated.
 - Responsive dashboard: the grid drops columns on narrow windows (minimum 300 px per column),
   panels keep their proportions and are moved, not recreated; narrow time series legends keep
   only the last value.
@@ -22,9 +27,67 @@ All notable changes to this project are documented in this file. The format foll
   command line without Qt.
 - Default thresholds for every metric, in the metric's own unit (still disabled where they were).
 - GNOME Shell 49 in the extension metadata.
+- Installer language: the first question chooses the default language among the 11 (number or
+  code, default from the locale; `--language` skips it). `install.sh`, `uninstall.sh` and the
+  launcher are fully localized from the application catalogs (shell function `t`), with the
+  wizard's yes/no hints and answers (`[O/n]` and `o`/`oui` in French...); `uninstall.sh` uses the
+  configured language or `--language`.
+- Spoken alert language: `voice.language` (`auto` = interface language), *Settings > Alerts >
+  Voice language*, wizard question and `--voice-language`, installer confirmation "Use Français
+  for spoken alerts? [O/n]" before any download, with the engine that will speak it; both
+  languages in the installer summary. Speakers follow live language changes.
+- `load-and-start-systrail.sh`, installed as `systrail-start`: locates and checks the
+  installation, reloads GNOME Shell on X11 to load the extension (note on Wayland), starts with
+  the `systrail` group active (`sg`) when the RAPL permission is new, opens the dashboard of a
+  running instance, `--restart`, `--dry-run`, `--foreground`, `--quiet`; used by "Start SysTrail
+  now?" and by the XDG autostart entry.
+- *Settings > Alerts*: warning when the engine has no voice for the spoken language and a
+  **Download voice for {language}** button (background download of the Piper voice with
+  progress and cancel; `systrail/alerting/voices.py`, same table as the installer).
+- GNOME extension verification at installation and at every `systrail-start`: variant from
+  `gnome-shell --version`, ✓/✗ checks of the copy (metadata, uuid, `extension.js`, running
+  version listed), *Enable the SysTrail GNOME extension?* (`--gnome-extension=yes|no`), enabling
+  through `gsettings` for a copy the shell has not scanned yet (recorded, reverted by
+  `uninstall.sh`, `disable-user-extensions` changed only after asking), state polling with the
+  journal hint on `ERROR`/`OUT OF DATE`, Wayland "active after the next login", heartbeat check
+  once SysTrail runs; `systrail doctor` *GNOME extension* line; KDE widget checked with
+  `kpackagetool6 --list`.
+- `Translator.tr_in()` translates one text into another language without switching.
+- Optional Qt translation packages (`qttranslations5-l10n`, `qt5-qttranslations`,
+  `dev-qt/qttranslations`) and the `qtbase_<lang>` translator.
+- Live curves in the desktop panel: the GNOME Shell extension (45+ and legacy 40-44, shared
+  code) draws one mini Grafana-like panel per indicator with `St.DrawingArea` and Cairo
+  (gradient curve, second metric, dashed threshold, label, value, blinking alert border, greyed
+  when stale), updated through a `Gio.FileMonitor`; its menu shows a larger curve per indicator
+  with min/max, then Dashboard, Metric curves and Settings in the state file language. The KDE
+  Plasma 6 widget draws the same panels with a QML `Canvas`; the XFCE genmon script shows them
+  as a PNG.
+- State file version 2 (compatible): per metric `history` (at most 60 points over
+  `tray.window_s`, three significant digits, `null` for gaps), `compact`, `unit`, `max`,
+  `threshold`, `min_text`/`max_text`; per indicator `style`, `enabled`, `show_value`; top-level
+  `interval`, `window` and `applet`.
+- Duplicate avoidance: native applets write a heartbeat (`applet.json`); `tray.native_applet`
+  (`auto`, `always`, `never`; *Settings > Tray > Native panel applet*) hides the Qt tray icons
+  while it is fresh. `tray.applet_width` sets the width of the mini panels.
+- `systrail applet-heartbeat NAME [--remove]` (no Qt) and `systrail render-panel --output FILE`
+  (offscreen PNG of the mini panels from the state file); `tools/sync_gnome_extension.py`.
 
 ### Fixed
 
+- The installer builds the virtual environment with `/usr/bin/python3` (`--python`,
+  `SYSTRAIL_PYTHON`), not a Linuxbrew/pyenv `python3` found first in `PATH`, rebuilds a venv made
+  by another interpreter, upgrades pip/setuptools, checks Qt with an offscreen `QApplication`
+  (naming the missing libraries) and verifies `import systrail.cli` and the version.
+- "Start SysTrail now? Yes" really shows SysTrail: GNOME extension loaded on X11, RAPL group
+  activated, process checked to be alive (end of the log printed otherwise).
+- Voice alerts no longer read French text with an English voice: a Piper model of another
+  language is replaced by a downloaded model of the spoken language (`.onnx.json` language or
+  file name), a Kokoro voice of another language by the language default (`ff_siwis`...); the
+  installer sets the Kokoro voice of the language.
+- Dialog standard buttons (OK, Apply, Cancel, Restore defaults, Yes/No) and the "Test sent"
+  action names are translated; the two Kokoro rows are labeled "Kokoro voices file" and
+  "Kokoro voice name".
+- The default Kokoro and Piper voice lookup also searches `voices/kokoro/` and `voices/piper/`.
 - Alerts disabled or edited while firing no longer stay on the tray border and in the state file:
   the engine emits a silent CLEARED event.
 - The setup wizard's alert answers now always apply to every enabled threshold, so accepting the

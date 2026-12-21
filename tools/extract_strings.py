@@ -5,7 +5,7 @@ Translatable strings are:
 
 * string literals passed as first argument to ``tr()`` or ``N_()`` anywhere in ``systrail/``;
 * ``label`` and ``description`` of every metric in the catalog (:mod:`systrail.core.catalog`);
-* the literals passed to the shell function ``t`` in ``install.sh``, ``uninstall.sh`` and
+* the literals passed to the shell function ``t`` in ``install.sh``, ``uninstall.sh``, ``load-and-start-systrail.sh`` and
   ``scripts/lib/*.sh`` (``t "Install Kokoro TTS (~{size} download)?" size="..."``): the
   installer loads the same catalogs. A shell key must be one double-quoted literal without
   expansion (``\"``, ``\$``, ``\\`` and ``\``` escapes are allowed and decoded); dynamic parts use
@@ -39,7 +39,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "systrail"
 LOCALES = PACKAGE / "i18n" / "locales"
 MARKERS = {"tr", "N_"}
-SHELL_SCRIPTS = [ROOT / "install.sh", ROOT / "uninstall.sh"]
+SHELL_SCRIPTS = [ROOT / "install.sh", ROOT / "uninstall.sh", ROOT / "load-and-start-systrail.sh"]
 SHELL_LIB = ROOT / "scripts" / "lib"
 #: ``t "..."`` as a command word: preceded by start of line, a space, ``(`` or ``;``.
 _SHELL_CALL = re.compile(r'(?:^|(?<=[\s(;|&]))t "((?:[^"\\]|\\.)*)"')

@@ -25,7 +25,8 @@ def window(config=None, changes=None):
 def test_builds_one_widget_per_panel_with_data():
     config = AppConfig()
     w = window(config)
-    assert len(w.panels) == len(config.dashboard.panels)
+    # Only the panels of the current tab are built.
+    assert len(w.panels) == len(config.dashboard.panels_of(config.dashboard.current_tab))
     assert all(p.series for p in w.panels)
     assert w.panels[0].alert_keys == ["cpu.usage"]
 
@@ -47,8 +48,8 @@ def test_add_remove_move_update_report_changes():
     count = len(w.panels)
     w.add_panel(PanelConfig("new", "Swap", "stat", ["memory.swap"], 1))
     assert len(w.panels) == count + 1 and changes[-1].panels[-1].id == "new"
-    w.move_panel("new", -1)
-    assert changes[-1].panels[-2].id == "new"
+    w.move_panel("new", -1)                        # moves within its tab
+    assert changes[-1].panels_of("overview")[-2].id == "new"
     w.update_panel(PanelConfig("new", "Swap!", "gauge", ["memory.swap"], 2))
     assert w.panels[-2].config.title == "Swap!"
     w.remove_panel("new")

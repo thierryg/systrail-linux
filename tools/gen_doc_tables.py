@@ -134,7 +134,8 @@ SECTIONS = {
     "AppConfig": "", "MetricConfig": "metrics.<key>.", "ThresholdConfig": "metrics.<key>.threshold.",
     "AlertActions": "metrics.<key>.threshold.actions.", "TrayConfig": "tray.",
     "IndicatorConfig": "tray.indicators[].", "DashboardConfig": "dashboard.",
-    "PanelConfig": "dashboard.panels[].", "NotificationConfig": "notifications.",
+    "PanelConfig": "dashboard.panels[].", "DashboardTab": "dashboard.tabs[].",
+    "NotificationConfig": "notifications.",
     "BeepConfig": "beep.", "VoiceConfig": "voice.", "LogConfig": "logs.",
 }
 
@@ -171,14 +172,21 @@ DESCRIPTIONS: Dict[str, str] = {
     "tray.click_action": "Left click on a tray icon: open the dashboard, or toggle the metric curves popup.",
     "tray.curves_metrics": "Metrics of the curves popup, in catalog order; empty = every collected metric. Listed metrics are always collected.",
     "tray.curves_window_s": "Time span of the curves popup sparklines, in seconds.",
+    "tray.native_applet": "Native panel applet (GNOME extension, Plasma widget, XFCE genmon) and tray icons: `auto` hides the Qt tray icons while an applet heartbeat is fresh, `always` never shows them (applet only), `never` always shows them.",
+    "tray.applet_width": "Width of each live mini panel drawn by the native panel applets, in pixels (exported in the state file as `applet.width`).",
     "dashboard.panels": "Ordered list of dashboard panels.",
     "dashboard.panels[].id": "Unique identifier of the panel.",
     "dashboard.panels[].title": "Panel title.",
     "dashboard.panels[].type": "Panel visualization.",
     "dashboard.panels[].metrics": "One to eight metric keys.",
     "dashboard.panels[].width": "Width in grid columns.",
-    "dashboard.columns": "Number of grid columns of the dashboard.",
+    "dashboard.panels[].tab": "Id of the tab showing the panel (empty or unknown = first tab).",
+    "dashboard.columns": "Maximum number of grid columns (fewer on narrow windows).",
     "dashboard.range_s": "Displayed time range in seconds (clamped to the history span).",
+    "dashboard.tabs": "Ordered list of dashboard tabs. Missing in older files: the default tabs are added and known panels placed in their default tab.",
+    "dashboard.tabs[].id": "Unique identifier of the tab, referenced by `panels[].tab`.",
+    "dashboard.tabs[].title": "Tab title (default titles are translated).",
+    "dashboard.current_tab": "Tab shown when the dashboard opens (the last one used).",
     "notifications.enabled": "Global switch of desktop notifications.",
     "notifications.timeout_ms": "Display time requested from the notification server (`expire_timeout`); `0` asks to keep the notification until it is dismissed.",
     "notifications.urgency": "Urgency hint of the FIRING/REMINDER notifications (RESOLVED is always `low`).",
@@ -280,6 +288,8 @@ def _default(path: str, defaults: Dict[str, Any]) -> str:
     if isinstance(value, bool):
         return "`true`" if value else "`false`"
     if isinstance(value, list):
+        if value and all(isinstance(v, dict) and "id" in v for v in value):
+            return "<br>".join(f"`{v['id']}`" for v in value)      # tabs: list their ids
         return "<br>".join(f"`{v}`" for v in value) if value else "`[]`"
     if isinstance(value, str):
         return f'`"{value}"`'
@@ -293,6 +303,8 @@ def config_table() -> str:
     extra = {"version": ("int", "1"),
              "tray.indicators": ("list", "≥ 1 item"), "dashboard.panels": ("list", "≥ 1 item"),
              "tray.indicators[].id": ("string", "unique"), "dashboard.panels[].id": ("string", "unique"),
+             "dashboard.tabs": ("list", "≥ 1 item"), "dashboard.tabs[].id": ("string", "unique"),
+             "dashboard.tabs[].title": ("string", "non-empty"),
              "tray.indicators[].metrics": ("list of keys", "1–2 catalog keys"),
              "dashboard.panels[].metrics": ("list of keys", "1–8 catalog keys"),
              "tray.curves_metrics": ("list of keys", "catalog keys"),
@@ -325,9 +337,12 @@ def config_table() -> str:
 
 def panels_table() -> str:
     from systrail.config.schema import AppConfig
-    rows = ["| Panel id | Title | Type | Width | Metrics |", "|---|---|---|:-:|---|"]
-    for panel in AppConfig().dashboard.panels:
-        rows.append(f"| `{panel.id}` | {panel.title} | `{panel.type}` | {panel.width} | "
+    dashboard = AppConfig().dashboard
+    titles = {t.id: t.title for t in dashboard.tabs}
+    rows = ["| Tab | Panel id | Title | Type | Width | Metrics |", "|---|---|---|---|:-:|---|"]
+    for panel in dashboard.panels:
+        rows.append(f"| {titles.get(panel.tab, panel.tab)} | `{panel.id}` | {panel.title} | "
+                    f"`{panel.type}` | {panel.width} | "
                     f"{', '.join(f'`{k}`' for k in panel.metrics)} |")
     return "\n".join(rows)
 

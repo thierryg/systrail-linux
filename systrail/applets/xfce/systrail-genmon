@@ -1,10 +1,21 @@
 #!/usr/bin/env python3
 """SysTrail script for the XFCE Generic Monitor (genmon) panel plugin.
 
-Prints the SysTrail indicators as colored Pango markup (``<txt>``), every metric in the
-tooltip (``<tool>``) and opens the SysTrail dashboard on click (``<txtclick>``). It only reads
-the state file written by the running tray application
+Shows the SysTrail indicators as live mini panels (curves) in the panel: at each period it
+runs ``systrail render-panel`` to draw them into ``$XDG_RUNTIME_DIR/systrail/panel.png`` and
+prints ``<img>`` (the picture), ``<click>`` (opens the metric curves popup) and ``<tool>`` (every
+metric value). When the image cannot be rendered (no ``systrail`` command, no Qt binding) or
+when ``SYSTRAIL_GENMON_MODE=text``, it prints the previous colored Pango text (``<txt>``)
+instead. It only reads the state file written by the running tray application
 (``$XDG_RUNTIME_DIR/systrail/state.json``); configure genmon to run it every 2 seconds.
+
+While it runs it also refreshes the applet heartbeat (``applet.json``, applet ``xfce``) so that
+SysTrail hides its own tray icons instead of showing the indicators twice
+(``tray.native_applet`` = ``auto``). Keep the genmon period under 10 seconds: a heartbeat older
+than 15 seconds is ignored and the tray icons come back.
+
+Environment: ``SYSTRAIL_GENMON_MODE`` (``image`` or ``text``), ``SYSTRAIL_GENMON_HEIGHT``
+(image height in pixels, default 24), ``SYSTRAIL_COMMAND`` (default ``systrail``).
 
 Standard library only; exits 0 even when SysTrail is not running so genmon shows a hint.
 MIT License.
@@ -15,18 +26,26 @@ from __future__ import annotations
 import html
 import json
 import os
+import shlex
+import subprocess
 import sys
+import tempfile
 import time
 
 ALERT_COLOR = "#f2495c"
-STALE_SECONDS = 30
+MIN_STALE_SECONDS = 5
+RENDER_TIMEOUT_S = 10
+
+
+def runtime_dir(env=os.environ) -> str:
+    runtime = env.get("XDG_RUNTIME_DIR", "")
+    if runtime and os.path.isabs(runtime):
+        return os.path.join(runtime, "systrail")
+    return os.path.join("/tmp", f"systrail-{os.getuid()}")
 
 
 def state_path(env=os.environ) -> str:
-    runtime = env.get("XDG_RUNTIME_DIR", "")
-    if runtime and os.path.isabs(runtime):
-        return os.path.join(runtime, "systrail", "state.json")
-    return os.path.join("/tmp", f"systrail-{os.getuid()}", "state.json")
+    return os.path.join(runtime_dir(env), "state.json")
 
 
 def load_state(path: str):
@@ -37,14 +56,44 @@ def load_state(path: str):
         return None
 
 
+def is_stale(state, now: float) -> bool:
+    """Missing state, or older than three poll intervals (SysTrail stopped)."""
+    if not state or not isinstance(state.get("metrics"), dict):
+        return True
+    try:
+        interval = float(state.get("interval") or 2.0)
+        return now - float(state.get("timestamp", 0)) > max(3 * interval, MIN_STALE_SECONDS)
+    except (TypeError, ValueError):
+        return True
+
+
+def write_heartbeat(directory: str, now: float) -> None:
+    """Atomically refresh ``applet.json`` (best effort: genmon must never fail)."""
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".applet-", suffix=".json", dir=directory)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"applet": "xfce", "pid": os.getppid(), "timestamp": round(now, 3)},
+                      handle)
+        os.replace(tmp, os.path.join(directory, "applet.json"))
+    except OSError:
+        pass
+
+
 def color_of(metric: dict) -> str:
     return ALERT_COLOR if metric.get("alert") else str(metric.get("color", "#cccccc"))
 
 
+def tooltip(state) -> str:
+    metrics = state["metrics"]
+    lines = [f"{m['label']}: {m['text']}" for _, m in sorted(metrics.items())]
+    lines += [f"⚠ {a.get('message', '')}" for a in state.get("alerts", [])]
+    return html.escape("\n".join(lines))
+
+
 def render(state, now: float) -> str:
-    """genmon XML for ``state`` (None or stale = not running)."""
-    if not state or not isinstance(state.get("metrics"), dict) \
-            or now - float(state.get("timestamp", 0)) > STALE_SECONDS:
+    """genmon XML (text mode) for ``state`` (None or stale = not running)."""
+    if is_stale(state, now):
         return ("<txt><span alpha=\"60%\">SysTrail</span></txt>"
                 "<tool>SysTrail is not running</tool>")
     metrics = state["metrics"]
@@ -57,15 +106,42 @@ def render(state, now: float) -> str:
                          "</span>" for m in values)
         parts.append(f"<span alpha=\"70%\">{html.escape(indicator.get('label', ''))}</span> "
                      f"{shown}")
-    tooltip = [f"{m['label']}: {m['text']}" for _, m in sorted(metrics.items())]
-    tooltip += [f"⚠ {a.get('message', '')}" for a in state.get("alerts", [])]
     return (f"<txt>{'  '.join(parts) or 'SysTrail'}</txt>"
-            f"<tool>{html.escape(chr(10).join(tooltip))}</tool>"
+            f"<tool>{tooltip(state)}</tool>"
             "<txtclick>systrail dashboard</txtclick>")
 
 
-def main() -> int:
-    sys.stdout.write(render(load_state(state_path()), time.time()) + "\n")
+def render_image(state, image: str, height: int, env=os.environ) -> str:
+    """genmon XML with the mini panels picture, or "" when it cannot be rendered."""
+    command = shlex.split(env.get("SYSTRAIL_COMMAND", "systrail")) + [
+        "render-panel", "--output", image, "--height", str(height),
+        "--state", state_path(env)]
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=RENDER_TIMEOUT_S,
+                                check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if result.returncode != 0 or not os.path.isfile(image):
+        return ""
+    return (f"<img>{html.escape(image)}</img>"
+            "<click>systrail curves</click>"
+            f"<tool>{tooltip(state)}</tool>")
+
+
+def main(env=os.environ) -> int:
+    now = time.time()
+    directory = runtime_dir(env)
+    write_heartbeat(directory, now)
+    state = load_state(state_path(env))
+    output = ""
+    if env.get("SYSTRAIL_GENMON_MODE", "image") != "text" and not is_stale(state, now):
+        try:
+            height = max(12, min(200, int(env.get("SYSTRAIL_GENMON_HEIGHT", "24"))))
+        except ValueError:
+            height = 24
+        output = render_image(state, os.path.join(directory, "panel.png"), height, env)
+    sys.stdout.write((output or render(state, now)) + "\n")
     return 0
 
 

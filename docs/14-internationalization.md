@@ -91,9 +91,25 @@ configured language applies and follows the settings live.
 | Inventory titles in text, Markdown and HTML exports | Inventory values and JSON export keys |
 | State file `label` fields, so the applets show translated labels | The applets' own few static strings |
 
-The voice engines use the same language: Piper looks for a voice of the UI language, Kokoro maps
-it to a Kokoro language, eSpeak NG to an eSpeak voice (see
-[chapter 8](08-alerting.md#text-to-speech)).
+The voice engines speak `voice.language`, the interface language by default (`auto`): Piper
+looks for a voice of that language, Kokoro maps it to a Kokoro language and voice, eSpeak NG to
+an eSpeak voice (see [chapter 8](08-alerting.md#text-to-speech)). `Translator.tr_in(language,
+text)` translates one text into another language without changing the current one, which the
+dispatcher uses for the spoken text.
+
+Qt's own texts are covered twice. The standard buttons of dialog button boxes (OK, Apply,
+Cancel, Restore defaults, Yes/No of the confirmation) get their text from SysTrail's catalogs
+(`systrail/ui/qt_i18n.py`, `translate_buttons`, refreshed after Apply), so they are translated
+even without Qt's catalogs. `install_qt_translator()` also installs `qtbase_<lang>` from
+`QLibraryInfo` (`location(TranslationsPath)` in Qt 5, `path(LibraryPath.TranslationsPath)` in
+Qt 6) at start-up and on a language change, for the remaining Qt texts (line edit context
+menus, file dialogs). The installer adds the optional packages `qttranslations5-l10n`
+(Debian, Ubuntu, Mint), `qt5-qttranslations` (Fedora, RHEL) or `dev-qt/qttranslations`
+(Gentoo).
+
+`install.sh`, `uninstall.sh` and `load-and-start-systrail.sh` use the same catalogs through the
+shell function `t` and the same yes/no answers as the wizard (see
+[chapter 15](15-installation-and-packaging.md#localized-installer)).
 
 ## Tooling
 
@@ -102,6 +118,10 @@ it to a Kokoro language, eSpeak NG to an eSpeak voice (see
 * it parses every `systrail/**/*.py` file with `ast` and collects the string literals passed
   as the first argument of `tr()` or `N_()`;
 * it adds the `label` and `description` of every catalog metric;
+* it collects the literal first argument of the shell function `t` in `install.sh`,
+  `uninstall.sh`, `load-and-start-systrail.sh` and `scripts/lib/*.sh` (`\"`, `\$`, `\\` and
+  `` \` `` decoded), and refuses (exit 2) a `t` argument that contains an expansion, which could
+  never match a catalog key;
 * `--sync` adds missing keys (with an empty value), drops obsolete keys and sorts the catalogs;
 * `--check` exits with 1 when a catalog is incomplete (for CI);
 * `--pot FILE` writes the source strings as a JSON list for translators.

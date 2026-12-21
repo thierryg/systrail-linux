@@ -15,12 +15,14 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from systrail import APP_NAME
-from systrail.config.schema import PANEL_TYPES, AppConfig, DashboardConfig, PanelConfig
+from systrail.config.schema import (PANEL_TYPES, AppConfig, DashboardConfig, DashboardTab,
+                                    PanelConfig)
 from systrail.core import catalog
 from systrail.i18n import N_, tr
 from systrail.ui.dashmodel import (DashboardEditError, DashboardModel, available_ranges,
                                    clamp_range, effective_columns, responsive_layout)
 from systrail.ui.qt import QtCore, QtGui, QtWidgets, exec_
+from systrail.ui.qt_i18n import translate_buttons
 from systrail.ui.labels import family_name
 from systrail.ui.series import build_all
 from systrail.ui.theme import Theme, apply_theme, checked_button_style, resolve_theme
@@ -47,13 +49,22 @@ def range_label(seconds: int) -> str:
 class PanelEditorDialog(QtWidgets.QDialog):
     """Edits one panel: title, visualization type, width and metrics (1 to 8)."""
 
-    def __init__(self, panel: PanelConfig, parent: object = None) -> None:
+    def __init__(self, panel: PanelConfig, parent: object = None,
+                 tabs: Optional[List[DashboardTab]] = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("Edit panel"))
         self._id = panel.id
         form = QtWidgets.QFormLayout(self)
         self.title = QtWidgets.QLineEdit(panel.title)
         form.addRow(tr("Title"), self.title)
+        self.tab = QtWidgets.QComboBox()
+        for tab in tabs or []:
+            self.tab.addItem(tr(tab.title), tab.id)
+        self.tab.setCurrentIndex(max(0, self.tab.findData(panel.tab)))
+        if tabs:
+            form.addRow(tr("Tab"), self.tab)
+        else:
+            self.tab.hide()
         self.type = QtWidgets.QComboBox()
         for name in PANEL_TYPES:
             self.type.addItem(tr(PANEL_TYPE_NAMES[name]), name)
@@ -86,6 +97,7 @@ class PanelEditorDialog(QtWidgets.QDialog):
         form.addRow(self.error)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok
                                              | QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        translate_buttons(buttons)
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
@@ -113,7 +125,8 @@ class PanelEditorDialog(QtWidgets.QDialog):
         if not title and metrics:
             title = catalog.get_spec(metrics[0]).label
         return PanelConfig(id=self._id, title=title, type=self.type.currentData(),
-                           metrics=metrics, width=self.width.value())
+                           metrics=metrics, width=self.width.value(),
+                           tab=self.tab.currentData() or "")
 
     def _accept(self) -> None:
         count = len(self.selected_metrics())
@@ -143,6 +156,7 @@ class DashboardWindow(QtWidgets.QWidget):
         self.panels: List[PanelWidget] = []
         self.theme: Theme = resolve_theme(self._config.theme)
         self._effective = 0                  # columns currently laid out (responsive grid)
+        self._built = False                  # apply_config() ran at least once
         self.setMinimumSize(360, 320)
         self.resize(1280, 860)
         self._build()
@@ -179,6 +193,33 @@ class DashboardWindow(QtWidgets.QWidget):
         self.range.currentIndexChanged.connect(self._range_changed)
         bar.addWidget(self.range)
         layout.addWidget(bar)
+        tabs_row = QtWidgets.QHBoxLayout()
+        tabs_row.setContentsMargins(8, 4, 8, 0)
+        tabs_row.setSpacing(4)
+        self.tab_bar = QtWidgets.QTabBar()
+        self.tab_bar.setObjectName("DashboardTabs")
+        self.tab_bar.setExpanding(False)
+        self.tab_bar.setDocumentMode(True)
+        self.tab_bar.setUsesScrollButtons(True)
+        self.tab_bar.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tab_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tab_bar.currentChanged.connect(self._tab_changed)
+        self.tab_bar.tabMoved.connect(self._tab_moved)
+        self.tab_bar.tabCloseRequested.connect(self._tab_close_requested)
+        self.tab_bar.tabBarDoubleClicked.connect(self._tab_double_clicked)
+        self.tab_bar.customContextMenuRequested.connect(self._tab_context_menu)
+        tabs_row.addWidget(self.tab_bar, 1)
+        self.add_tab_button = QtWidgets.QToolButton()
+        self.add_tab_button.setText("＋")
+        self.add_tab_button.clicked.connect(self.add_tab_dialog)
+        tabs_row.addWidget(self.add_tab_button)
+        layout.addLayout(tabs_row)
+        # QShortcut lives in QtWidgets with Qt 5 and in QtGui with Qt 6.
+        shortcut_class = getattr(QtWidgets, "QShortcut", None) or QtGui.QShortcut
+        for seq, step in (("Ctrl+PgDown", 1), ("Ctrl+PgUp", -1), ("Ctrl+Tab", 1),
+                          ("Ctrl+Shift+Tab", -1)):
+            shortcut_class(QtGui.QKeySequence(seq), self).activated.connect(
+                lambda step=step: self.cycle_tab(step))
         self.scroll = QtWidgets.QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.grid_host = QtWidgets.QWidget()
@@ -195,13 +236,21 @@ class DashboardWindow(QtWidgets.QWidget):
         self.title_label.setText(f"  {APP_NAME} · {socket.gethostname()}")
         self.add_button.setText("＋ " + tr("Add panel"))
         self.edit_button.setText(tr("Edit dashboard"))
+        self.add_tab_button.setToolTip(tr("Add tab"))
+        self._fill_tabs()
         self.columns.setSuffix(" " + tr("columns"))
         self._fill_ranges()
 
     # -- configuration -------------------------------------------------------------------------
     def apply_config(self, config: AppConfig) -> None:
-        """Apply a new configuration (theme, panels, range) live."""
+        """Apply a new configuration (theme, panels, tabs, range) live."""
+        if self._same_layout(config):
+            # Our own save echoed back (tab switch, range change): nothing to rebuild.
+            self._config = config.copy()
+            self.model = DashboardModel(self._config.dashboard)
+            return
         self._config = config.copy()
+        self._built = True
         self.model = DashboardModel(self._config.dashboard)
         self.theme = resolve_theme(self._config.theme)
         apply_theme(self, self.theme)
@@ -228,14 +277,160 @@ class DashboardWindow(QtWidgets.QWidget):
         data = self.range.currentData()
         return int(data) if data else self.model.config.range_s
 
+    # -- tabs ----------------------------------------------------------------------------------
+    @property
+    def current_tab(self) -> str:
+        """Id of the tab shown (always a valid tab id)."""
+        dashboard = self.model.config
+        ids = [t.id for t in dashboard.tabs]
+        return dashboard.current_tab if dashboard.current_tab in ids else ids[0]
+
+    def _fill_tabs(self) -> None:
+        bar = self.tab_bar
+        bar.blockSignals(True)
+        while bar.count():
+            bar.removeTab(0)
+        current = self.current_tab
+        for tab in self.model.tabs:
+            index = bar.addTab(tr(tab.title))
+            bar.setTabData(index, tab.id)
+            count = len(self.model.panels_of(tab.id))
+            bar.setTabToolTip(index, tr("{count} panels", count=count))
+        ids = [t.id for t in self.model.tabs]
+        bar.setCurrentIndex(ids.index(current) if current in ids else 0)
+        bar.blockSignals(False)
+
+    def _same_layout(self, config: AppConfig) -> bool:
+        """True when ``config`` only differs from the shown one by the current tab/range."""
+        if not self._built:
+            return False
+        old, new = self._config.copy(), config.copy()
+        for c in (old, new):
+            c.dashboard.current_tab = ""
+            c.dashboard.range_s = 0
+        return old == new and self.model.config.range_s == config.dashboard.range_s
+
+    def show_tab(self, tab_id: str) -> None:
+        """Display tab ``tab_id`` and remember it (saved quietly)."""
+        try:
+            dashboard = self.model.set_current_tab(tab_id)
+        except DashboardEditError as exc:
+            log.warning("%s", exc)
+            return
+        self._config.dashboard = dashboard
+        ids = [t.id for t in dashboard.tabs]
+        if self.tab_bar.currentIndex() != ids.index(tab_id):
+            self.tab_bar.blockSignals(True)
+            self.tab_bar.setCurrentIndex(ids.index(tab_id))
+            self.tab_bar.blockSignals(False)
+        self.rebuild()
+        self.set_edit_mode(self.edit_button.isChecked())
+        if self._on_change is not None:
+            self._on_change(dashboard)
+
+    def cycle_tab(self, step: int) -> None:
+        count = self.tab_bar.count()
+        if count > 1:
+            self.tab_bar.setCurrentIndex((self.tab_bar.currentIndex() + step) % count)
+
+    def _tab_changed(self, index: int) -> None:
+        tab_id = self.tab_bar.tabData(index)
+        if tab_id and tab_id != self.current_tab:
+            self.show_tab(tab_id)
+
+    def _tab_moved(self, source: int, target: int) -> None:
+        tab_id = self.tab_bar.tabData(target)
+        try:
+            dashboard = self.model.move_tab(tab_id, target - source)
+        except DashboardEditError as exc:
+            log.warning("%s", exc)
+            return
+        self._config.dashboard = dashboard
+        if self._on_change is not None:
+            self._on_change(dashboard)
+
+    def add_tab(self, title: str) -> None:
+        try:
+            self._commit(self.model.add_tab(title))
+        except DashboardEditError as exc:
+            QtWidgets.QMessageBox.warning(self, tr("Edit dashboard"), str(exc))
+
+    def rename_tab(self, tab_id: str, title: str) -> None:
+        try:
+            self._commit(self.model.rename_tab(tab_id, title))
+        except DashboardEditError as exc:
+            QtWidgets.QMessageBox.warning(self, tr("Edit dashboard"), str(exc))
+
+    def remove_tab(self, tab_id: str) -> None:
+        try:
+            self._commit(self.model.remove_tab(tab_id))
+        except DashboardEditError as exc:
+            QtWidgets.QMessageBox.warning(self, tr("Edit dashboard"), str(exc))
+
+    def add_tab_dialog(self) -> None:
+        title, ok = QtWidgets.QInputDialog.getText(self, tr("Add tab"), tr("Tab name:"))
+        if ok and title.strip():
+            self.add_tab(title)
+
+    def rename_tab_dialog(self, tab_id: str) -> None:
+        tabs = {t.id: t for t in self.model.tabs}
+        if tab_id not in tabs:
+            return
+        title, ok = QtWidgets.QInputDialog.getText(self, tr("Rename tab"), tr("Tab name:"),
+                                                   text=tr(tabs[tab_id].title))
+        if ok and title.strip():
+            self.rename_tab(tab_id, title)
+
+    def confirm_remove_tab(self, tab_id: str) -> None:
+        tabs = {t.id: t for t in self.model.tabs}
+        if tab_id not in tabs:
+            return
+        count = len(self.model.panels_of(tab_id))
+        answer = QtWidgets.QMessageBox.question(
+            self, tr("Remove tab"),
+            tr("Remove the tab \"{title}\" and its {count} panels?",
+               title=tr(tabs[tab_id].title), count=count))
+        if answer == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.remove_tab(tab_id)
+
+    def _tab_close_requested(self, index: int) -> None:
+        self.confirm_remove_tab(self.tab_bar.tabData(index))
+
+    def _tab_double_clicked(self, index: int) -> None:
+        if index >= 0 and self.edit_button.isChecked():
+            self.rename_tab_dialog(self.tab_bar.tabData(index))
+
+    def _tab_context_menu(self, pos: "QtCore.QPoint") -> None:
+        index = self.tab_bar.tabAt(pos)
+        if index < 0:
+            return
+        tab_id = self.tab_bar.tabData(index)
+        menu = QtWidgets.QMenu(self)
+        menu.addAction(tr("Rename tab"), lambda: self.rename_tab_dialog(tab_id))
+        left = menu.addAction(tr("Move left"), lambda: self._move_tab_by(tab_id, -1))
+        right = menu.addAction(tr("Move right"), lambda: self._move_tab_by(tab_id, 1))
+        left.setEnabled(index > 0)
+        right.setEnabled(index < self.tab_bar.count() - 1)
+        menu.addSeparator()
+        remove = menu.addAction(tr("Remove tab"), lambda: self.confirm_remove_tab(tab_id))
+        remove.setEnabled(self.tab_bar.count() > 1)
+        menu.addAction(tr("Add tab"), self.add_tab_dialog)
+        menu.popup(self.tab_bar.mapToGlobal(pos))
+
+    def _move_tab_by(self, tab_id: str, offset: int) -> None:
+        try:
+            self._commit(self.model.move_tab(tab_id, offset))
+        except DashboardEditError as exc:
+            log.warning("%s", exc)
+
     def rebuild(self) -> None:
-        """Recreate the panel widgets from the model, then lay them out for the current width."""
+        """Recreate the panel widgets of the current tab, then lay them out for the width."""
         for panel in self.panels:
             self.grid.removeWidget(panel)
             panel.setParent(None)
             panel.deleteLater()
         self.panels = []
-        for panel_cfg in self.model.config.panels:
+        for panel_cfg in self.model.panels_of(self.current_tab):
             widget = create_panel(panel_cfg, self.theme, self.grid_host)
             widget.edit_requested.connect(self.edit_panel_dialog)
             widget.remove_requested.connect(self.remove_panel)
@@ -277,8 +472,8 @@ class DashboardWindow(QtWidgets.QWidget):
             self.grid.setColumnStretch(col, 1 if col < effective else 0)
         by_id = {w.config.id: w for w in self.panels}
         last_row = 0
-        for panel_cfg, row, col, span in responsive_layout(dashboard.panels, dashboard.columns,
-                                                           effective):
+        for panel_cfg, row, col, span in responsive_layout(self.model.panels_of(self.current_tab),
+                                                           dashboard.columns, effective):
             widget = by_id.get(panel_cfg.id)
             if widget is not None:
                 self.grid.addWidget(widget, row, col, 1, span)
@@ -296,6 +491,9 @@ class DashboardWindow(QtWidgets.QWidget):
     def set_edit_mode(self, enabled: bool) -> None:
         self.edit_button.setStyleSheet(checked_button_style(self.theme) if enabled else "")
         self.add_button.setVisible(enabled)
+        self.add_tab_button.setVisible(enabled)
+        self.tab_bar.setMovable(enabled)
+        self.tab_bar.setTabsClosable(enabled and self.tab_bar.count() > 1)
         self.columns_action.setVisible(enabled)
         for panel in self.panels:
             panel.set_edit_mode(enabled)
@@ -319,6 +517,7 @@ class DashboardWindow(QtWidgets.QWidget):
     # -- edit operations -----------------------------------------------------------------------
     def _commit(self, dashboard: DashboardConfig) -> None:
         self._config.dashboard = dashboard
+        self._fill_tabs()
         self.rebuild()
         self.set_edit_mode(self.edit_button.isChecked())
         if self._on_change is not None:
@@ -350,8 +549,8 @@ class DashboardWindow(QtWidgets.QWidget):
 
     def add_panel_dialog(self) -> None:
         panel = PanelConfig(id=self.model.new_id(), title="", type="timeseries",
-                            metrics=["cpu.usage"], width=2)
-        dialog = PanelEditorDialog(panel, self)
+                            metrics=["cpu.usage"], width=2, tab=self.current_tab)
+        dialog = PanelEditorDialog(panel, self, tabs=self.model.tabs)
         if exec_(dialog) == QtWidgets.QDialog.DialogCode.Accepted:
             self.add_panel(dialog.panel())
 
@@ -360,7 +559,8 @@ class DashboardWindow(QtWidgets.QWidget):
             panel = self.model.panels[self.model.index_of(panel_id)]
         except DashboardEditError:
             return
-        dialog = PanelEditorDialog(panel, self)
+        panel.tab = self.model.config.tab_of(panel)
+        dialog = PanelEditorDialog(panel, self, tabs=self.model.tabs)
         if exec_(dialog) == QtWidgets.QDialog.DialogCode.Accepted:
             self.update_panel(dialog.panel())
 

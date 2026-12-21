@@ -247,3 +247,145 @@ def test_voice_language_change_is_stored():
     d.alerts.voice_language.setCurrentIndex(d.alerts.voice_language.findData("ja"))
     result = d.result_config()
     assert result.voice.language == "ja" and result.language == "auto"
+
+
+# --- voice hint, voice download, translated Qt texts -------------------------------------------------
+import os  # noqa: E402
+import time  # noqa: E402
+
+from systrail.i18n import LOCALES_DIR, Translator, translator  # noqa: E402
+from systrail.ui.qt import QtWidgets  # noqa: E402
+
+
+@pytest.fixture
+def french():
+    previous = translator().language
+    translator().set_language("fr")
+    yield Translator(LOCALES_DIR, "fr")
+    translator().set_language(previous)
+
+
+def voice_dialog(tmp_path, language="fr", engine="piper", downloader=None, **kw):
+    config = AppConfig()
+    config.language = language
+    config.voice.engine = engine
+    env = {"XDG_DATA_HOME": str(tmp_path / "data"), "HOME": str(tmp_path)}
+    return SettingsDialog(config, env=env, voice_downloader=downloader,
+                          tts_engines=lambda: ["piper", "espeak"], **kw), env
+
+
+def pump(page, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while page._download_thread is not None and time.monotonic() < deadline:
+        QtWidgets.QApplication.processEvents()
+        time.sleep(0.01)
+    QtWidgets.QApplication.processEvents()
+
+
+def test_voice_hint_shown_when_piper_has_no_voice_for_the_language(tmp_path):
+    d, _env = voice_dialog(tmp_path)
+    a = d.alerts
+    assert a.effective_voice_language() == "fr"
+    assert not a.voice_hint.isHidden() and "Français" in a.voice_hint.text()
+    assert not a.download_voice.isHidden() and "Français" in a.download_voice.text()
+    a.engine.setCurrentIndex(a.engine.findData("espeak"))
+    assert a.voice_hint.isHidden()
+
+
+def test_voice_hint_follows_voice_language_and_interface(tmp_path):
+    d, _env = voice_dialog(tmp_path, engine="kokoro")
+    a = d.alerts
+    assert a.voice_hint.isHidden()                                  # Kokoro speaks French
+    a.voice_language.setCurrentIndex(a.voice_language.findData("ko"))
+    assert "Kokoro" in a.voice_hint.text() and not a.voice_hint.isHidden()
+    assert a.download_voice.isHidden()                              # no Piper voice for Korean
+    a.voice_language.setCurrentIndex(a.voice_language.findData("auto"))
+    d.general.language.setCurrentIndex(d.general.language.findData("ru"))
+    assert a.effective_voice_language() == "ru" and "Русский" in a.download_voice.text()
+
+
+def test_download_button_fetches_the_voice_and_sets_the_model(tmp_path):
+    calls = []
+
+    def downloader(language, target, progress):
+        calls.append((language, target))
+        progress(50, 100)
+        folder = os.path.join(target, "piper")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "fr_FR-siwis-medium.onnx")
+        open(path, "w").close()
+        with open(path + ".json", "w") as handle:
+            handle.write('{"language": {"code": "fr_FR"}}')
+        return path
+
+    d, env = voice_dialog(tmp_path, downloader=downloader)
+    a = d.alerts
+    a.download_voice.click()
+    pump(a)
+    assert calls == [("fr", os.path.join(env["XDG_DATA_HOME"], "systrail", "voices"))]
+    assert a.piper_model.text().endswith("voices/piper/fr_FR-siwis-medium.onnx")
+    assert a.voice_hint.isHidden()
+    assert d.result_config().voice.piper_model == a.piper_model.text()
+
+
+def test_download_errors_are_shown_not_raised(tmp_path):
+    from systrail.errors import TTSError
+
+    def failing(language, target, progress):
+        raise TTSError("offline")
+
+    d, _env = voice_dialog(tmp_path, downloader=failing)
+    d.alerts.download_voice.click()
+    pump(d.alerts)
+    assert "offline" in d.alerts.voice_status.text() and d.alerts.piper_model.text() == ""
+
+    def crashing(language, target, progress):
+        raise RuntimeError("bug")
+
+    d, _env = voice_dialog(tmp_path, downloader=crashing)
+    d.alerts.download_voice.click()
+    pump(d.alerts)
+    assert "bug" in d.alerts.voice_status.text()
+
+
+def test_download_cancel(tmp_path):
+    from systrail.alerting.voices import DownloadCancelled
+
+    def cancellable(language, target, progress):
+        for _ in range(500):
+            if not progress(1, 0):
+                raise DownloadCancelled("cancelled")
+            time.sleep(0.01)
+        return ""
+
+    d, _env = voice_dialog(tmp_path, downloader=cancellable)
+    a = d.alerts
+    a.download_voice.click()
+    assert not a.download_voice.isEnabled()
+    a._cancel.set()
+    pump(a)
+    assert a.voice_status.text() == "Download cancelled." and a.download_voice.isEnabled()
+
+
+def test_standard_buttons_are_translated(french):
+    d = dialog()
+    buttons = QtWidgets.QDialogButtonBox.StandardButton
+    for name, source in (("Apply", "Apply"), ("Cancel", "Cancel"),
+                         ("RestoreDefaults", "Restore defaults"), ("Ok", "OK")):
+        assert d.buttons.button(getattr(buttons, name)).text() == french.tr(source)
+    assert d.buttons.button(buttons.Cancel).text() != "Cancel"
+
+
+def test_test_status_uses_translated_action_names(french):
+    d = dialog(on_test=lambda action, cfg: None)
+    d.alerts.test_voice.click()
+    assert d.message.text() == french.tr("Test sent: {action}", action=french.tr("voice"))
+    assert ": voice" not in d.message.text()
+
+
+def test_kokoro_rows_have_distinct_labels():
+    fr = Translator(LOCALES_DIR, "fr")
+    for code in LANGUAGES:
+        t = Translator(LOCALES_DIR, code)
+        assert t.tr("Kokoro voices file") != t.tr("Kokoro voice name"), code
+    assert fr.tr("Kokoro voices file") != fr.tr("Kokoro voice name")

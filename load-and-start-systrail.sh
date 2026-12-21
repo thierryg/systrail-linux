@@ -8,15 +8,18 @@
 #   1. locate the installation (install manifest, ~/.local/bin/systrail, PATH);
 #   2. check that the virtual environment imports systrail and a working Qt binding;
 #   3. check that a graphical session is available;
-#   4. GNOME: make the SysTrail extension live (enable it; on X11 reload GNOME Shell when the
-#      running shell does not know it yet; on Wayland explain that a new login is needed);
+#   4. GNOME: verify the SysTrail extension (installed, enabled, active) and repair it: enable it
+#      when disabled (asked, logged only with --quiet), on X11 reload GNOME Shell when the
+#      running shell does not know it yet, on Wayland explain that a new login is needed; once
+#      SysTrail runs, check the extension's heartbeat (it really draws the curves);
 #   5. drivetemp: hint (or `sudo modprobe` with --sudo) when it is configured but not loaded;
 #   6. an instance already runs: open its dashboard (or restart it with --restart);
 #   7. start the tray detached (through `sg systrail` when the RAPL group was granted but is not
 #      effective in this session yet), rotate the log and check that it keeps running.
 #
-# Every step is skipped when it is not needed, never requires root (except --sudo) and never
-# asks a question. Messages use the configured SysTrail language (see t in common.sh).
+# Every step is skipped when it is not needed and never requires root (except --sudo). The only
+# question (enable the disabled GNOME extension) is not asked with --yes, --quiet or
+# --gnome-extension. Messages use the configured SysTrail language (see t in common.sh).
 #
 # SPDX-License-Identifier: MIT
 # -----------------------------------------------------------------------------------------------
@@ -37,13 +40,17 @@ readonly SCRIPT_DIR
 source "${SCRIPT_DIR}/scripts/lib/common.sh"
 # shellcheck source=scripts/lib/sensors.sh
 source "${SCRIPT_DIR}/scripts/lib/sensors.sh"
+# shellcheck source=scripts/lib/gnome.sh
+source "${SCRIPT_DIR}/scripts/lib/gnome.sh"
 
 readonly GNOME_UUID="systrail@systrail.local"
 readonly APPINDICATOR_UUIDS=("appindicatorsupport@rgcjonas.gmail.com" "ubuntu-appindicators@ubuntu.com")
 
 # --- options -----------------------------------------------------------------------------------------
 DRY_RUN=0
-ASSUME_YES=1                 # the launcher never asks anything
+ASSUME_YES=0                 # --yes: take the default answer (enable the GNOME extension)
+GNOME_EXT_OPT="ask"          # --gnome-extension=yes|no
+GNOME_EXT_ACTIVE=0
 VERBOSE=0
 QUIET=0
 FOREGROUND=0
@@ -83,6 +90,9 @@ Usage: load-and-start-systrail.sh [OPTIONS]     (installed as: systrail-start)
       --settings          Open the settings dialog once the tray runs
       --language CODE     Interface language for this session only (systrail --lang CODE):
                           en, fr, de, nl, es, pt, id, zh-Hant, ja, ru, ko
+  -y, --yes               Enable a disabled SysTrail GNOME extension without asking
+      --gnome-extension=yes|no
+                          Enable (yes) or leave alone (no) the SysTrail GNOME extension
       --no-shell-reload   Never reload GNOME Shell (X11) to load the SysTrail extension
       --sudo              Load the drivetemp module with sudo when it is configured but not
                           loaded (otherwise only a hint is printed)
@@ -116,6 +126,14 @@ parse_args() {
             -n|--dry-run) DRY_RUN=1 ;;
             -v|--verbose) VERBOSE=1 ;;
             -q|--quiet) QUIET=1 ;;
+            -y|--yes) ASSUME_YES=1 ;;
+            --gnome-extension)
+                need_value "$1" "${2:-}"
+                case "$2" in
+                    yes|no) GNOME_EXT_OPT="$2" ;;
+                    *) die "invalid value for --gnome-extension: $2 (yes or no)" 2 ;;
+                esac
+                shift ;;
             --restart) RESTART=1 ;;
             --foreground) FOREGROUND=1 ;;
             --dashboard) OPEN_WINDOW="dashboard" ;;
@@ -237,13 +255,13 @@ check_session() {
 # --- step 4: GNOME extension --------------------------------------------------------------------------------
 
 gnome_ext_known() {
-    have gnome-extensions && gnome-extensions info "$1" >/dev/null 2>&1
+    gnome_ext_state "$1" >/dev/null
 }
 
 # gnome_ext_loaded UUID - the running shell reports the extension ENABLED (40-44) or ACTIVE (45+).
 gnome_ext_loaded() {
-    have gnome-extensions || return 1
-    gnome-extensions info "$1" 2>/dev/null | grep -qiE '^[[:space:]]*State:[[:space:]]*(ENABLED|ACTIVE)'
+    local state
+    state="$(gnome_ext_state "$1")" && gnome_state_loaded "${state}"
 }
 
 gnome_ext_enabled() {
@@ -272,7 +290,7 @@ enable_appindicator() {
 }
 
 # reload_gnome_shell - replace the running GNOME Shell (X11 only: windows stay open), wait for
-# it on D-Bus, enable the extensions and check that SysTrail's is loaded. 1 on failure.
+# it on D-Bus until it knows the extension, and enable the extensions. 1 on failure.
 reload_gnome_shell() {
     local timeout="${SYSTRAIL_GNOME_RELOAD_TIMEOUT:-15}" waited=0
     info "$(t "Reloading GNOME Shell to load the extension (X11, windows stay open)…")"
@@ -294,11 +312,6 @@ reload_gnome_shell() {
     done
     gnome-extensions enable "${GNOME_UUID}" 2>/dev/null || true
     enable_appindicator
-    for ((waited = 0; waited < 5; waited++)); do
-        gnome_ext_loaded "${GNOME_UUID}" && return 0
-        sleep 1
-    done
-    return 1
 }
 
 gnome_note() {
@@ -309,26 +322,94 @@ gnome_note() {
     fi
 }
 
-# load_gnome_extension - make the installed extension live; never fatal.
+# gnome_ext_dir - installed copy of the extension (user, then system data directories).
+gnome_ext_dir() {
+    local dir
+    for dir in "${DATADIR}" "${SYSTRAIL_ROOT:-}/usr/local/share" "${SYSTRAIL_ROOT:-}/usr/share"; do
+        if [[ -d "${dir}/gnome-shell/extensions/${GNOME_UUID}" ]]; then
+            printf '%s' "${dir}/gnome-shell/extensions/${GNOME_UUID}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# gnome_ext_in_enabled_list - the user's enabled-extensions setting lists SysTrail's extension
+# (true for a fresh copy enabled through gsettings that the shell has not loaded yet).
+gnome_ext_in_enabled_list() {
+    gnome_ext_enabled "${GNOME_UUID}" && return 0
+    have gsettings || return 1
+    gsettings get org.gnome.shell enabled-extensions 2>/dev/null | grep -qF -- "'${GNOME_UUID}'"
+}
+
+# gnome_active - record that the extension runs; the AppIndicator one is then only a fallback.
+gnome_active() {
+    GNOME_EXT_ACTIVE=1
+    info "$(t "the AppIndicator extension is only used as a fallback for the SysTrail tray icons")"
+}
+
+# load_gnome_extension - verify the installed extension and make it live; never fatal. Each
+# check prints a ✓/✗ line; when the extension cannot run, the Qt tray icons stay (the tray's
+# native_applet = auto falls back to them by itself).
 load_gnome_extension() {
+    local dir state rc
     [[ "$(detect_desktop)" == gnome ]] || return 0
-    if [[ "${ASSUME_GNOME_EXTENSION}" == 0 && ! -d "${DATADIR}/gnome-shell/extensions/${GNOME_UUID}" ]]; then
+    dir="$(gnome_ext_dir)" || dir=""
+    if [[ "${ASSUME_GNOME_EXTENSION}" == 0 && -z "${dir}" ]]; then
         return 0
     fi
-    if gnome_ext_loaded "${GNOME_UUID}"; then
-        info "$(t "the SysTrail GNOME extension is already active")"
+    info "$(t "Checking the SysTrail GNOME extension")"
+    check_ok "$(t "installed: {path}" path="${dir:-${DATADIR}/gnome-shell/extensions/${GNOME_UUID}}")"
+    if [[ "${GNOME_EXT_OPT}" == no ]]; then
+        info "$(t "SysTrail GNOME extension not enabled: the SysTrail tray icons are used (enable it later in the Extensions app)")"
         return 0
     fi
-    if [[ "${DRY_RUN}" == 0 ]] && gnome_ext_known "${GNOME_UUID}"; then
-        # Known to the running shell but disabled: enabling is enough.
-        gnome-extensions enable "${GNOME_UUID}" 2>/dev/null || true
-        enable_appindicator
-        if gnome_ext_loaded "${GNOME_UUID}"; then
-            success "$(t "the SysTrail GNOME extension is enabled")"
+    if state="$(gnome_ext_state "${GNOME_UUID}")"; then
+        if gnome_state_loaded "${state}"; then
+            check_ok "$(t "SysTrail GNOME extension: {state}" state="${state}")"
+            info "$(t "the SysTrail GNOME extension is already active")"
+            gnome_active
+            return 0
+        fi
+        if [[ "${state}" == ERROR || "${state}" == "OUT OF DATE" ]]; then
+            gnome_ext_verify_state "${GNOME_UUID}" "${SESSION}" || true
             return 0
         fi
     fi
+    if [[ "${DRY_RUN}" == 0 ]]; then
+        if ! gnome_ext_in_enabled_list; then
+            check_fail "$(t "the SysTrail GNOME extension is disabled")"
+            if [[ "${QUIET}" == 1 && "${GNOME_EXT_OPT}" != yes ]]; then
+                info "$(t "not enabled automatically (--quiet): run systrail-start in a terminal to enable it")"
+                return 0
+            fi
+            if [[ "${GNOME_EXT_OPT}" != yes ]] \
+                    && ! ask_yes_no "$(t "Enable the SysTrail GNOME extension (live curves in the top bar)?")" y; then
+                info "$(t "SysTrail GNOME extension not enabled: the SysTrail tray icons are used (enable it later in the Extensions app)")"
+                return 0
+            fi
+            if ! gnome_ext_enable "${GNOME_UUID}" 0; then
+                check_fail "$(t "could not enable {uuid}; enable it in the Extensions app" uuid="${GNOME_UUID}")"
+                return 0
+            fi
+        else
+            check_ok "$(t "SysTrail GNOME extension enabled")"
+        fi
+        enable_appindicator
+        if gnome_ext_known "${GNOME_UUID}"; then
+            # Known to the running shell: enabling is enough.
+            rc=0
+            gnome_ext_verify_state "${GNOME_UUID}" "${SESSION}" || rc=$?
+            if [[ "${rc}" == 0 ]]; then
+                success "$(t "the SysTrail GNOME extension is enabled")"
+                gnome_active
+                return 0
+            fi
+            [[ "${rc}" == 1 ]] && return 0
+        fi
+    fi
     if [[ "${SESSION}" != x11 || -z "${DISPLAY:-}" ]]; then
+        [[ "${SESSION}" != wayland ]] || check_ok "$(t "SysTrail GNOME extension: enabled, active after the next login (Wayland)")"
         gnome_note
         return 0
     fi
@@ -338,11 +419,25 @@ load_gnome_extension() {
         return 0
     fi
     if reload_gnome_shell; then
-        [[ "${DRY_RUN}" == 1 ]] || success "$(t "GNOME Shell reloaded: the SysTrail extension is active")"
-        return 0
+        rc=0
+        gnome_ext_verify_state "${GNOME_UUID}" "${SESSION}" || rc=$?
+        if [[ "${rc}" == 0 ]]; then
+            [[ "${DRY_RUN}" == 1 ]] || success "$(t "GNOME Shell reloaded: the SysTrail extension is active")"
+            [[ "${DRY_RUN}" == 1 ]] || gnome_active
+            [[ "${DRY_RUN}" == 0 ]] || GNOME_EXT_ACTIVE=1
+            return 0
+        fi
+        [[ "${rc}" == 1 ]] && return 0
     fi
     warn "$(t "could not reload GNOME Shell automatically")"
     gnome_note
+}
+
+# check_gnome_heartbeat - once SysTrail runs with the extension active, the extension must write
+# its heartbeat (it then draws the curves and the tray hides its own icons).
+check_gnome_heartbeat() {
+    [[ "${GNOME_EXT_ACTIVE}" == 1 && "${FOREGROUND}" == 0 ]] || return 0
+    gnome_check_heartbeat || true
 }
 
 # --- step 5: drivetemp --------------------------------------------------------------------------------------
@@ -527,6 +622,7 @@ main() {
             stop_instance
         else
             info "$(t "SysTrail is already running")"
+            check_gnome_heartbeat
             if [[ "${QUIET}" == 0 ]]; then
                 open_window "${OPEN_WINDOW:-dashboard}"
             fi
@@ -534,6 +630,7 @@ main() {
         fi
     fi
     start_tray
+    check_gnome_heartbeat
     if [[ -n "${OPEN_WINDOW}" ]]; then
         open_window "${OPEN_WINDOW}"
     fi

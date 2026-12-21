@@ -58,7 +58,10 @@ def format_value(value: float, unit: Unit, precision: int = 1) -> str:
     if unit is Unit.RPM:
         return f"{value:.0f} RPM"
     if unit is Unit.PER_SECOND:
-        return (f"{value / 1000:.1f} k/s" if value >= 10000 else f"{value:.0f}/s")
+        if value >= 10000:
+            return f"{value / 1000:.1f} k/s"
+        # Small rates (throttling events, errors) keep the requested decimals: 0.25/s, not 0/s.
+        return f"{value:.0f}/s" if value >= 10 or value == int(value) else f"{value:.{precision}f}/s"
     if unit is Unit.SECONDS:
         return format_duration(value)
     if unit is Unit.LOAD:

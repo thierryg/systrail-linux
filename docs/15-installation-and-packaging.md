@@ -37,6 +37,7 @@ Packages are data, not code: `PKG_MAP["<distro>:<component>"]` in `scripts/lib/p
 | `python` | `python3` | `python3` | `python3` | `dev-lang/python` |
 | `venv` | `python3-venv python3-pip` | `python3-pip` | `python3-pip` | (built in) |
 | `qt` | `python3-pyqt5 python3-pyqt5.qtsvg`, or `python3-pyside6.*` (see below) | `python3-pyside6` | `python3-qt5` (EPEL) | `dev-python/pyqt5` |
+| `qt-l10n` | `qttranslations5-l10n` (Qt 6: `qt6-translations-l10n`) | `qt6-qttranslations` | `qt5-qttranslations` | `dev-qt/qttranslations:5` |
 | `notify` | `libnotify-bin` | `libnotify` | `libnotify` | `x11-libs/libnotify` |
 | `sound` | `pulseaudio-utils alsa-utils` | `pipewire-utils alsa-utils` | `pipewire-utils alsa-utils` | `media-sound/alsa-utils` |
 | `tts` | `espeak-ng` | `espeak-ng` | `espeak-ng` (EPEL) | `app-accessibility/espeak-ng` |
@@ -61,7 +62,7 @@ Packages are data, not code: `PKG_MAP["<distro>:<component>"]` in `scripts/lib/p
 ## Installer
 
 `install.sh` is a Bash 4 script built from libraries in `scripts/lib/`: `common.sh` (output,
-prompts, detection, paths, manifest), `packages.sh` (package map), `sensors.sh` (RAPL and
+localized messages and prompts, detection, paths, manifest), `packages.sh` (package map), `sensors.sh` (RAPL and
 drivetemp) and `voices.sh` (Piper and Kokoro downloads). The applet installers are functions of
 `install.sh`. It runs with
 `set -Eeuo pipefail` and an `ERR` trap that prints the failing command and points to the
@@ -78,9 +79,11 @@ $ ./install.sh --dry-run --yes                   # print every action, change no
 |---|---|
 | General | `-h/--help`, `-y/--yes`, `-n/--dry-run`, `-v/--verbose`, `--version` |
 | Target | `--prefix DIR` (default `~/.local`), `--system` (`/usr/local`, sudo for every file), `--distro ID`, `--desktop NAME` |
-| Steps | `--no-packages`, `--rapl-access`/`--no-rapl-access`, `--drivetemp`/`--no-drivetemp`, `--no-applet`, `--no-voices`, `--piper`, `--kokoro`, `--autostart`/`--no-autostart`, `--systemd`, `--start`/`--no-start` |
-| Wizard | `--non-interactive`, `--metrics LIST`, `--colors LIST`, `--language CODE` |
-| Test environment | `SYSTRAIL_OS_RELEASE`, `SYSTRAIL_ROOT`, `SYSTRAIL_APPLETS_DIR`, `SYSTRAIL_INSTALLED_PACKAGES` |
+| Steps | `--no-packages`, `--rapl-access`/`--no-rapl-access`, `--drivetemp`/`--no-drivetemp`, `--no-applet`, `--gnome-extension=yes\|no`, `--no-voices`, `--piper`, `--kokoro`, `--autostart`/`--no-autostart`, `--systemd`, `--start`/`--no-start` |
+| Languages | `--language CODE` (interface, skips the first question), `--voice-language CODE` (spoken alerts) |
+| Interpreter | `--python PATH` (or `SYSTRAIL_PYTHON`; default `/usr/bin/python3`) |
+| Wizard | `--non-interactive`, `--metrics LIST`, `--colors LIST` |
+| Test environment | `SYSTRAIL_OS_RELEASE`, `SYSTRAIL_ROOT`, `SYSTRAIL_APPLETS_DIR`, `SYSTRAIL_INSTALLED_PACKAGES`, `SYSTRAIL_SOURCE_ROOT` (catalogs), `SYSTRAIL_FORCE_PROMPTS=1` (ask even without a terminal), `GNOME_RELOAD_TIMEOUT`, `GNOME_RELOAD_DELAY`, `START_CHECK_DELAY` |
 
 The installer refuses to run as root without `--system`: it installs for the user and uses
 `sudo` only for the commands that need it (`as_root`).
@@ -90,6 +93,9 @@ The installer refuses to run as root without `--system`: it installs for the use
 The order is shown in the [installer sequence](04-sequence-diagrams.md#installer) and the
 [installer state machine](05-state-machines.md#installer-steps).
 
+0. **Language** (`step_language`): the very first question, before the platform summary and
+   "Continue?" (see [Localized installer](#localized-installer)). Skipped with `--language`,
+   `--yes` or `--non-interactive` (the locale then decides).
 1. **Detection** (`detect_platform`): distribution, version, package manager, desktop (from
    `XDG_CURRENT_DESKTOP` and the session variables, as in
    [chapter 12](12-desktop-integration.md#desktop-and-session-detection)) and session type.
@@ -102,31 +108,99 @@ The order is shown in the [installer sequence](04-sequence-diagrams.md#installer
      read access to the powercap `energy_uj` files. It then reloads udev rules.
    * *drivetemp.* Asked with default no. If accepted, the installer loads the module and
      writes `/etc/modules-load.d/systrail-drivetemp.conf`.
-4. **Application** (`step_application`): checks Python ≥ 3.9, creates
+4. **Application** (`step_application`): `select_python` picks the distribution interpreter
+   `/usr/bin/python3` (`--python`/`SYSTRAIL_PYTHON` override it; the first `python3` in `PATH`
+   is only a fallback), because a Linuxbrew, pyenv or conda interpreter does not see the
+   distribution's PyQt and builds a venv that breaks when that interpreter is upgraded. The
+   interpreter is shown in the summary. The step checks Python ≥ 3.9, creates
    `~/.local/share/systrail/venv` with `--system-site-packages`, so the distribution's Qt
-   binding is visible, and runs `pip install` on the source tree. If the isolated build fails
-   (offline), it retries with `--no-build-isolation`. It checks that a Qt binding imports and
-   offers `PySide6-Essentials` from PyPI if none does. It links `~/.local/bin/systrail` and
-   installs the `.desktop` entry, the SVG icon and the man page.
+   binding is visible (a venv whose `pyvenv.cfg` `home` names another interpreter is rebuilt),
+   runs `pip install -U pip "setuptools>=61" wheel` and `pip install` on the source tree. If the
+   isolated build fails (offline), it retries with `--no-build-isolation`. `qt_available` does
+   not stop at `import PyQt5`: it imports `QtGui` and `QtWidgets` and creates an offscreen
+   `QApplication`, which fails when a system library (`libEGL`, `libxcb-cursor0`...) is missing;
+   the error names the packages to install. `PySide6-Essentials` from PyPI is offered when no
+   binding works. `verify_installation` imports `systrail` and `systrail.cli` with the venv
+   interpreter and compares the version with `pyproject.toml`. The step links
+   `~/.local/bin/systrail`, installs the launcher `~/.local/bin/systrail-start` with its
+   libraries in `~/.local/share/systrail/launcher/`, the `.desktop` entry, the SVG icon and the
+   man page.
 5. **Applet** (`step_applet`): the panel applet of the detected desktop (see
    [chapter 12](12-desktop-integration.md#panel-applets)). GNOME: the ES module extension for
-   Shell 45 and later (declared up to 49, a warning for newer versions), the legacy one for 40
-   to 44. KDE: the plasmoid on Plasma 6 only; on Plasma 5 the step is skipped with a message.
-6. **Voices** (`step_voices`): optional Piper (default yes, about 65 MB) and Kokoro (default no,
-   about 330 MB). Downloads come only from the upstream locations (Hugging Face
+   Shell 45 and later, the legacy one for 40 to 44, then the copy is verified (metadata, uuid,
+   `extension.js`, running version listed), the extension is enabled after a question
+   (`--gnome-extension=yes|no`; `gsettings` for a copy the shell has not scanned yet) and its
+   state is checked when the shell already knows it (see
+   [Installation check and activation](12-desktop-integration.md#installation-check-and-activation)).
+   KDE: the plasmoid on Plasma 6 only, verified with `kpackagetool6 --list`; on Plasma 5 the
+   step is skipped with a message.
+6. **Voices** (`step_voices`): the TTS language is confirmed first, before any download:
+   `step_voice_language` prints the engine that would speak the interface language
+   (`tts_engine_for`: Piper voice, Kokoro voice, or espeak-ng) and asks "Use Français for
+   spoken alerts? [O/n]"; *no* opens the language menu. `--voice-language CODE` answers it.
+   Piper is not offered when the voice language has no Piper voice. Then optional Piper (default
+   yes, about 65 MB, the voice of the voice language) and Kokoro (default no, about 330 MB; the
+   wizard receives `--kokoro-voice` with the language default, `ff_siwis` for French). Downloads come only from the upstream locations (Hugging Face
    `rhasspy/piper-voices`, `kokoro-onnx` releases). The SHA-256 from the `x-linked-etag`
    header is checked when present, and every failure is non-fatal: eSpeak NG remains.
 7. **Wizard** (`step_wizard`): `python -m systrail.wizard`, run as the user even in system
-   mode. Non-interactive when `--non-interactive` is given or standard input is not a
-   terminal.
+   mode, with `--language` (the language chosen at step 0) and `--voice-language` (`auto` when
+   it equals the interface language), so the wizard does not ask them again. Non-interactive
+   when `--non-interactive` is given or standard input is not a terminal.
 8. **Autostart** (`step_autostart`): "Start SysTrail automatically when you log in?" (default
    yes). It writes an XDG autostart entry, or a systemd user unit with `--systemd` (see
    [Autostart](#autostart)).
 9. **Start** (`step_start`): "Start SysTrail now?" (default yes). Only in a graphical session.
-   It runs `setsid -f systrail run`, with output appended to `~/.local/state/systrail/systrail.log`.
+   A *yes* runs the launcher `load-and-start-systrail.sh` (see
+   [Launcher](#launcher-load-and-start-systrailsh)), which loads what the installation just
+   added and starts SysTrail. In dry-run mode the launcher prints its plan. A *no* prints the
+   manual steps and the launcher command.
 
 Final notes (PATH, re-login for group membership or a GNOME extension, how to add a panel
-applet) are collected in `NOTES` and printed at the end.
+applet, the launcher command) are collected in `NOTES` and printed at the end, followed by
+both languages (interface and spoken alerts).
+
+### Localized installer
+
+`install.sh`, `uninstall.sh` and the launcher print every message through `t "English text"
+name=value`. `i18n_load CODE` reads, in a single `python3` call, the `messages` of
+`systrail/i18n/locales/<code>.json` (the catalogs of the application) and the `_YES`/`_NO`
+answer sets of `systrail/wizard.py` (parsed with `ast`, not imported), as NUL-separated
+records. `t` looks the text up, falls back to English, and replaces `{name}` placeholders.
+Without `python3` or catalogs, everything stays in English. `tools/extract_strings.py`
+collects the literal `t` arguments of the three scripts, so `--sync` adds them to the catalogs
+and `test_i18n_catalogs.py` requires their translation.
+
+`ask_yes_no` prints the wizard's localized hints (`[Y/n]`, `[O/n]` in French, `[J/n]` in German
+and Dutch, `[S/n]` in Spanish, `[Да/нет]` in Russian...) and accepts the same answers as the
+wizard (`y`, `yes`, `o`, `oui`, `ja`, `sí`, `да`...): one source of truth, so the installer and
+the wizard never disagree. Invalid answers are asked again at most `MAX_ATTEMPTS` (10) times.
+`uninstall.sh` uses the `language` of `config.json` when it is not `auto`, else the locale, and
+accepts `--language`.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant I as install.sh
+    participant C as common.sh
+    participant P as python3
+    participant W as systrail.wizard
+    I->>C: language_from_locale()
+    I->>U: Default language [Français]
+    U-->>I: 2 / fr / Enter
+    I->>C: i18n_load fr
+    C->>P: read fr.json + wizard _YES/_NO
+    P-->>C: m/y/n records (NUL separated)
+    I->>U: platform summary, "Continuer ? [O/n]"
+    I->>U: Spoken alerts in Français: Piper voice fr_FR-siwis-medium
+    I->>U: "Utiliser Français pour les alertes vocales ? [O/n]"
+    U-->>I: n
+    I->>U: language menu
+    U-->>I: ja
+    I->>W: --non-interactive --language fr --voice-language ja
+    W-->>I: config.json written
+    I->>U: summary (interface and voice languages)
+```
 
 ### Manifest
 
@@ -161,6 +235,8 @@ dir:/home/alice/.local/state/systrail
 | `venv`, `file`, `dir` | Virtual environment, links, desktop entry, icon, man page, applet files | Deleted |
 | `gnome-ext`, `plasmoid` | SysTrail applet installed | `gnome-extensions disable`, `kpackagetool6/5 --remove` |
 | `gnome-ext-enable` | The installer enabled an existing AppIndicator extension | Disabled again |
+| `gnome-gsettings-enabled`, `gnome-gsettings-disabled` | The uuid was appended to `enabled-extensions` / removed from `disabled-extensions` | Removed / added back |
+| `gnome-gsettings-user-extensions:true` | `disable-user-extensions` was `true` and the user allowed extensions | Set back to `true` |
 | `config` | The wizard wrote the configuration | Deleted only with `--purge` or after confirmation |
 | `autostart`, `systemd-unit` | Login start configured | Unit disabled and stopped; file deleted |
 
@@ -174,16 +250,73 @@ dir:/home/alice/.local/state/systrail
 | Crash | Not restarted | `Restart=on-failure`, `RestartSec=5` |
 | Disable | Delete the file, or untick it in the desktop's startup settings | `systemctl --user disable systrail` |
 
-Both run `@BINDIR@/systrail run`. The template is filled in by `render_string`, or by CMake's
-`configure_file`. SysTrail also waits up to 30 s for the tray, because at login the panel may
+The XDG entry runs `sh -c "if [ -x @BINDIR@/systrail-start ]; then exec @BINDIR@/systrail-start
+--quiet; else exec @BINDIR@/systrail run; fi"`: the launcher when installed (it activates the
+RAPL group and checks the virtual environment), `systrail run` otherwise (CMake installs). The
+systemd unit runs `@BINDIR@/systrail run`. The templates are filled in by `render_string`, or by
+CMake's `configure_file`. SysTrail also waits up to 30 s for the tray, because at login the panel may
 start after it.
+
+## Launcher (load-and-start-systrail.sh)
+
+`load-and-start-systrail.sh` holds the whole "load and start" logic, so it exists only once: the
+installer calls it for "Start SysTrail now?", the autostart entry runs it, and the user can run
+it at any time. It is installed as `<BINDIR>/systrail-start` with `scripts/lib/common.sh` and
+the catalogs in `<DATADIR>/launcher/`, recorded in the manifest and removed by `uninstall.sh`.
+
+| Step | Function | Behavior |
+|---|---|---|
+| Locate | `locate_installation` | `--prefix`, the manifest header, else `~/.local`; the venv interpreter must exist |
+| Sanity | `check_installation` | `import systrail, systrail.cli` with the venv interpreter; error and "run ./install.sh again" otherwise |
+| Session | `check_session` | `DISPLAY` or `WAYLAND_DISPLAY` required; warning without `XDG_RUNTIME_DIR` |
+| GNOME | `load_gnome_extension` | ✓/✗ checks: installed, enabled (a disabled extension is re-enabled after a question; `--yes`/`--gnome-extension=yes` without asking; only logged with `--quiet`), state (`ERROR`/`OUT OF DATE` → journal hint). Not loaded: X11 → `setsid gnome-shell --replace` detached, wait for `org.gnome.Shell` on D-Bus (`gdbus ... Ping`, `GNOME_RELOAD_TIMEOUT`, 15 s), enable SysTrail and AppIndicator, poll the state; Wayland → "active after the next login"; `--no-shell-reload` skips the reload |
+| Sensors | `check_drivetemp` | Configured but not loaded: hint, `--sudo` runs `sudo modprobe drivetemp` |
+| Instance | `instance_running`, `stop_instance`, `open_window` | Already running: open the dashboard (or `--settings`) of the running instance; `--restart` stops it (TERM, 5 s, KILL) |
+| Heartbeat | `check_gnome_heartbeat` | Extension active: fresh `$XDG_RUNTIME_DIR/systrail/applet.json` within 12 s (`SYSTRAIL_HEARTBEAT_TIMEOUT`), ✓ or ✗ (tray icons stay) |
+| Start | `start_tray`, `check_started` | RAPL membership in the group database but not in the session: `sg systrail -c` (fallback without it and a note); previous log kept as `.log.1`; `setsid` detached, or `--foreground`; process alive after `START_CHECK_DELAY` (3 s), else the log tail |
+
+Options: `--foreground`, `--dashboard`, `--settings`, `--restart`, `--yes`,
+`--gnome-extension=yes|no` (the installer passes its answer), `--no-shell-reload`,
+`--sudo`, `--language CODE`, `--prefix DIR`, `--dry-run`, `--quiet` (messages go to
+`~/.local/state/systrail/launcher.log`). Internal options used by the installer's dry run:
+`--messages-language`, `--assume-installed`, `--assume-gnome-extension`,
+`--assume-group-member`. KDE Plasma and XFCE need no reload: the launcher only prints how to
+add the panel widget or genmon plugin.
+
+```mermaid
+sequenceDiagram
+    participant U as User / autostart / install.sh
+    participant L as systrail-start
+    participant G as GNOME Shell
+    participant S as SysTrail
+    U->>L: systrail-start [--dashboard]
+    L->>L: locate_installation, check_installation, check_session
+    alt GNOME on X11, extension not active
+        L->>G: setsid gnome-shell --replace
+        loop up to 15 s
+            L->>G: gdbus call org.gnome.Shell Ping
+        end
+        L->>G: gnome-extensions enable systrail@systrail.local
+    else GNOME on Wayland
+        L-->>U: note: log out and back in once
+    end
+    alt already running
+        L->>S: open the dashboard (single-instance socket)
+    else not running
+        L->>S: sg systrail -c "systrail run" or setsid systrail run
+        L->>L: sleep 3 s, process still alive?
+        L-->>U: started (log path) or end of the log
+    end
+```
 
 ## Setup wizard
 
 `systrail wizard` (`systrail/wizard.py`) is a terminal dialog that edits the configuration.
 The installer runs it, and it can be run again at any time. It has five steps:
 
-1. **Language**: the 11 languages with their native names.
+1. **Language**: the 11 languages with their native names, then the language of the spoken
+   alerts ("Same as the interface" by default). Skipped when the installer passes `--language`
+   and `--voice-language`.
 2. **Tray indicators**: grouped choices (`cpu`, `gpu`, `memory`, `disk`, `network`,
    `temperature`, `power`) or any of the 46 single metrics, as a comma-separated list.
 3. **Colors**: one color for all the chosen indicators, or `metric=color` pairs. CSS names
@@ -205,7 +338,7 @@ Non-interactive form, used by the installer and for scripted deployments:
 ```console
 $ systrail wizard --non-interactive --language fr \
       --metrics cpu,memory,network,temperature --colors cpu=#ff0000,network.tx=magenta \
-      --alerts notify,beep --voice-engine piper
+      --alerts notify,beep --voice-engine piper --voice-language ja --kokoro-voice jf_alpha
 ```
 
 Exit codes: `0` saved, `1` cancelled (nothing saved), `2` invalid option or configuration
@@ -220,7 +353,9 @@ error, `130` interrupted (Ctrl+C).
 2. **Stop SysTrail**: disable the systemd unit, then `pkill -f "^<venv>/bin/python"`. Only the
    SysTrail interpreter of this installation matches.
 3. **Desktop integration**: GNOME extensions (SysTrail, and the AppIndicator extension only if
-   the installer enabled it), plasmoid, genmon script.
+   the installer enabled it), the `org.gnome.shell` settings recorded by the installer
+   (SysTrail's uuid leaves `enabled-extensions`, `disabled-extensions` and
+   `disable-user-extensions` get their previous values), plasmoid, genmon script.
 4. **Files**: autostart entry, unit, links, desktop entry, icon, man page, virtual environment.
 5. **Sensor access**: udev rule, modules-load file, group membership, group.
 6. **Configuration**: kept by default; deleted with `--purge` or after confirmation.

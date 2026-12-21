@@ -242,6 +242,9 @@ class TrayConfig:
     click_action: str = "dashboard"         # left click on a tray icon: dashboard | curves
     curves_metrics: List[str] = field(default_factory=list)   # empty = every collected metric
     curves_window_s: int = 300              # time span of the popup sparklines
+    # Native panel applets (GNOME extension, Plasma widget, XFCE genmon) drawing live curves.
+    native_applet: str = "auto"             # auto | always | never (see NATIVE_APPLET_MODES)
+    applet_width: int = 56                  # width of each mini panel in the applets, in px
 
     @staticmethod
     def default_indicators() -> List[IndicatorConfig]:
@@ -275,11 +278,19 @@ class TrayConfig:
                    curves_metrics=_metric_list(raw.get("curves_metrics", []),
                                                "tray.curves_metrics", problems),
                    curves_window_s=_get(raw, "curves_window_s", 300, _number(30, 3600), "tray",
-                                        problems, int))
+                                        problems, int),
+                   native_applet=_get(raw, "native_applet", "auto",
+                                      _choice(NATIVE_APPLET_MODES), "tray", problems),
+                   applet_width=_get(raw, "applet_width", 56, _number(24, 200), "tray",
+                                     problems, int))
 
 
 #: Left-click actions of a tray icon.
 CLICK_ACTIONS = ("dashboard", "curves")
+
+#: ``tray.native_applet``: ``auto`` hides the Qt tray icons while a native panel applet sends
+#: heartbeats, ``always`` never shows them (applet only), ``never`` always shows them.
+NATIVE_APPLET_MODES = ("auto", "always", "never")
 
 
 def _metric_list(raw: Any, path: str, problems: _Problems) -> List[str]:
@@ -303,7 +314,8 @@ class PanelConfig:
 
     ``type``: ``timeseries`` (lines with area fill and threshold line), ``gauge`` (arc with
     threshold color), ``stat`` (big value with sparkline) or ``bargauge`` (horizontal bars).
-    ``width`` is a number of grid columns (1-4).
+    ``width`` is a number of grid columns (1-4). ``tab`` is the id of the dashboard tab showing
+    the panel (an empty or unknown id means the first tab).
     """
 
     id: str
@@ -311,6 +323,7 @@ class PanelConfig:
     type: str
     metrics: List[str]
     width: int = 2
+    tab: str = ""
 
     @classmethod
     def from_dict(cls, raw: Any, index: int, problems: _Problems) -> Optional["PanelConfig"]:
@@ -332,27 +345,115 @@ class PanelConfig:
                               problems),
                    type=_get(raw, "type", "timeseries", _choice(PANEL_TYPES), where, problems),
                    metrics=list(metrics),
-                   width=_get(raw, "width", 2, _number(1, 4), where, problems, int))
+                   width=_get(raw, "width", 2, _number(1, 4), where, problems, int),
+                   tab=_get(raw, "tab", "", _is_str, where, problems))
+
+
+@dataclass
+class DashboardTab:
+    """One tab (page) of the dashboard; panels refer to it by ``id``."""
+
+    id: str
+    title: str
+
+    @classmethod
+    def from_dict(cls, raw: Any, index: int, problems: _Problems) -> Optional["DashboardTab"]:
+        where = f"dashboard.tabs[{index}]"
+        if not isinstance(raw, Mapping):
+            problems.add(where, "must be an object, ignored")
+            return None
+        ident, title = raw.get("id"), raw.get("title")
+        if not isinstance(ident, str) or not ident:
+            problems.add(where, "id must be a non-empty string, ignored")
+            return None
+        if not isinstance(title, str) or not title.strip():
+            problems.add(where, "title must be a non-empty string, using the id")
+            title = ident
+        return cls(id=ident, title=title)
+
+
+def _default_tabs() -> List[DashboardTab]:
+    return [DashboardTab("overview", N_("Overview")),
+            DashboardTab("cpu-memory", N_("CPU and memory")),
+            DashboardTab("storage-network", N_("Storage and network")),
+            DashboardTab("thermal-power", N_("Temperature and power")),
+            DashboardTab("system", N_("System"))]
 
 
 def _default_panels() -> List[PanelConfig]:
     p = PanelConfig
     return [
-        p("cpu", N_("CPU usage"), "timeseries", ["cpu.usage", "cpu.iowait"], 2),
-        p("memory", N_("Memory usage"), "timeseries", ["memory.usage", "memory.swap"], 2),
-        p("cpu-gauge", N_("CPU usage"), "gauge", ["cpu.usage"], 1),
-        p("ram-gauge", N_("Memory usage"), "gauge", ["memory.usage"], 1),
-        p("gpu-gauge", N_("GPU usage"), "gauge", ["gpu.usage"], 1),
-        p("power-stat", N_("System power"), "stat", ["power.total", "power.energy"], 1),
-        p("disk", N_("Disk I/O"), "timeseries", ["disk.read", "disk.write"], 2),
-        p("network", N_("Network traffic"), "timeseries", ["network.rx", "network.tx"], 2),
-        p("load", N_("Load average"), "timeseries", ["cpu.load1", "cpu.load5", "cpu.load15"], 2),
+        # Overview
+        p("cpu", N_("CPU usage"), "timeseries", ["cpu.usage", "cpu.iowait"], 2, "overview"),
+        p("memory", N_("Memory usage"), "timeseries", ["memory.usage", "memory.swap"], 2,
+          "overview"),
+        p("cpu-gauge", N_("CPU usage"), "gauge", ["cpu.usage"], 1, "overview"),
+        p("ram-gauge", N_("Memory usage"), "gauge", ["memory.usage"], 1, "overview"),
+        p("gpu-gauge", N_("GPU usage"), "gauge", ["gpu.usage"], 1, "overview"),
+        p("power-stat", N_("System power"), "stat", ["power.total", "power.energy"], 1,
+          "overview"),
+        p("disk", N_("Disk I/O"), "timeseries", ["disk.read", "disk.write"], 2, "overview"),
+        p("network", N_("Network traffic"), "timeseries", ["network.rx", "network.tx"], 2,
+          "overview"),
+        # CPU and memory
+        p("cpu-detail", N_("CPU time"), "timeseries", ["cpu.usage", "cpu.iowait", "cpu.steal"], 2,
+          "cpu-memory"),
+        p("cpu-frequency", N_("CPU frequency"), "timeseries", ["cpu.frequency"], 2, "cpu-memory"),
+        p("load", N_("Load average"), "timeseries", ["cpu.load1", "cpu.load5", "cpu.load15"], 2,
+          "cpu-memory"),
+        p("pressure", N_("Pressure stall (PSI)"), "timeseries",
+          ["pressure.cpu", "pressure.memory", "pressure.io"], 2, "cpu-memory"),
+        p("memory-detail", N_("Memory"), "timeseries",
+          ["memory.usage", "memory.swap", "memory.dirty"], 2, "cpu-memory"),
+        p("gpu", N_("GPU"), "timeseries", ["gpu.usage", "gpu.memory"], 2, "cpu-memory"),
+        # Storage and network
+        p("disk-detail", N_("Disk throughput"), "timeseries", ["disk.read", "disk.write"], 2,
+          "storage-network"),
+        p("disk-activity", N_("Disk activity"), "timeseries", ["disk.iops", "disk.busy"], 2,
+          "storage-network"),
+        p("network-detail", N_("Network throughput"), "timeseries",
+          ["network.rx", "network.tx"], 2, "storage-network"),
+        p("network-health", N_("Network errors and connections"), "timeseries",
+          ["network.errors", "network.connections"], 2, "storage-network"),
+        p("filesystems", N_("Filesystems"), "bargauge", ["filesystem.usage", "filesystem.inodes"],
+          4, "storage-network"),
+        # Temperature and power
         p("temperatures", N_("Temperatures"), "timeseries",
           ["cpu.temperature", "gpu.temperature", "sensors.disk_temperature",
-           "sensors.temperature"], 2),
-        p("power", N_("Power consumption"), "timeseries", ["power.total", "power.cpu", "gpu.power"], 2),
-        p("filesystems", N_("Filesystems"), "bargauge", ["filesystem.usage", "filesystem.inodes"], 2),
+           "sensors.temperature"], 2, "thermal-power"),
+        p("power", N_("Power consumption"), "timeseries", ["power.total", "power.cpu", "gpu.power"],
+          2, "thermal-power"),
+        p("cpu-temp-gauge", N_("CPU temperature"), "gauge", ["cpu.temperature"], 1,
+          "thermal-power"),
+        p("energy-stat", N_("Energy consumed"), "stat", ["power.energy", "power.platform"], 1,
+          "thermal-power"),
+        p("fans", N_("Fans"), "timeseries", ["sensors.fan"], 2, "thermal-power"),
+        p("throttling", N_("CPU throttling"), "timeseries", ["cpu.throttling"], 2,
+          "thermal-power"),
+        # System
+        p("processes", N_("Processes and threads"), "timeseries",
+          ["system.processes", "system.threads"], 2, "system"),
+        p("kernel-activity", N_("Context switches and interrupts"), "timeseries",
+          ["cpu.context_switches", "cpu.interrupts"], 2, "system"),
+        p("uptime-stat", N_("Uptime"), "stat", ["system.uptime"], 1, "system"),
+        p("zombies-stat", N_("Zombie processes"), "stat", ["system.zombies"], 1, "system"),
+        p("fd", N_("Open files"), "timeseries", ["system.file_descriptors"], 2, "system"),
     ]
+
+
+def _migrate_panels(panels: List[PanelConfig]) -> List[PanelConfig]:
+    """Configurations written before dashboard tabs: place known panels in their default tab
+    and add the default panels of the new tabs (one-time migration)."""
+    defaults = _default_panels()
+    default_tab = {p.id: p.tab for p in defaults}
+    present = {p.id for p in panels}
+    for panel in panels:
+        if not panel.tab:
+            panel.tab = default_tab.get(panel.id, "overview")
+    for panel in defaults:
+        if panel.id not in present and panel.tab != "overview":
+            panels.append(panel)
+    return panels
 
 
 @dataclass
@@ -362,6 +463,17 @@ class DashboardConfig:
     panels: List[PanelConfig] = field(default_factory=_default_panels)
     columns: int = 4
     range_s: int = 300
+    tabs: List[DashboardTab] = field(default_factory=_default_tabs)
+    current_tab: str = "overview"           # tab shown when the dashboard opens (last used)
+
+    def tab_of(self, panel: PanelConfig) -> str:
+        """Effective tab id of ``panel`` (the first tab when its tab id is empty or unknown)."""
+        ids = [t.id for t in self.tabs]
+        return panel.tab if panel.tab in ids else (ids[0] if ids else "")
+
+    def panels_of(self, tab_id: str) -> List[PanelConfig]:
+        """Panels shown in tab ``tab_id``, in order."""
+        return [p for p in self.panels if self.tab_of(p) == tab_id]
 
     @classmethod
     def from_dict(cls, raw: Any, problems: _Problems) -> "DashboardConfig":
@@ -373,10 +485,32 @@ class DashboardConfig:
                 panels = [x for x in parsed if x is not None]
             else:
                 problems.add("dashboard.panels", "must be a list, using defaults")
+        tabs = _default_tabs()
+        if "tabs" in raw:
+            if isinstance(raw["tabs"], list):
+                parsed_tabs = [DashboardTab.from_dict(x, i, problems)
+                               for i, x in enumerate(raw["tabs"])]
+                unique: List[DashboardTab] = []
+                for tab in parsed_tabs:
+                    if tab is not None and all(t.id != tab.id for t in unique):
+                        unique.append(tab)
+                    elif tab is not None:
+                        problems.add("dashboard.tabs", f"duplicate id {tab.id!r}, ignored")
+                tabs = unique or _default_tabs()
+                if not unique:
+                    problems.add("dashboard.tabs", "no valid tab, using defaults")
+            else:
+                problems.add("dashboard.tabs", "must be a list, using defaults")
+        elif "panels" in raw and isinstance(raw["panels"], list):
+            panels = _migrate_panels(panels)
+        current = _get(raw, "current_tab", tabs[0].id, _is_str, "dashboard", problems)
+        if current not in {t.id for t in tabs}:
+            current = tabs[0].id
         return cls(panels=panels,
                    columns=_get(raw, "columns", 4, _number(1, 8), "dashboard", problems, int),
                    range_s=_get(raw, "range_s", 300, _number(30, 86400), "dashboard", problems,
-                                int))
+                                int),
+                   tabs=tabs, current_tab=current)
 
 
 # --- alert outputs ----------------------------------------------------------------------------

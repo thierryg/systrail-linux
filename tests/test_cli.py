@@ -451,6 +451,12 @@ def probes(monkeypatch):
         pass
 
     monkeypatch.setattr(alerting_pkg, "create_notifier", lambda cfg: DBusNotifier())
+    # Never query the real GNOME session: no GNOME line unless a test enables it.
+    from systrail.platform import gnome_extension
+    monkeypatch.setattr(gnome_extension, "is_gnome", lambda env=None: state.get("gnome", False))
+    monkeypatch.setattr(gnome_extension, "extension_dirs", lambda env=None: [])
+    monkeypatch.setattr(gnome_extension, "extension_status", lambda env=None: state["gnome_status"])
+    state["gnome_status"] = gnome_extension.ExtensionStatus("", False, "", False)
     return state
 
 
@@ -484,6 +490,23 @@ def test_doctor_reports_config_warnings(capsys, cfg, probes):
     code, out, _ = run(capsys, "--config", cfg, "doctor")
     assert code == cli.EXIT_ERROR
     assert "[FAIL] Configuration" in out and "interval_s" in out
+
+
+@pytest.mark.parametrize("status, ok, fragment", [
+    (("/ext", True, "ACTIVE", True), True, "heartbeat fresh"),
+    (("", False, "", False), True, "not installed"),
+    (("/ext", True, "ERROR", False), False, "journalctl --user -b -g systrail"),
+    (("/ext", True, "ACTIVE", False), False, "no heartbeat"),
+    (("/ext", False, "", False), True, "disabled"),
+])
+def test_doctor_gnome_extension_line(capsys, cfg, probes, status, ok, fragment):
+    from systrail.platform.gnome_extension import ExtensionStatus
+    probes["gnome"] = True
+    probes["gnome_status"] = ExtensionStatus(*status)
+    code, out, _ = run(capsys, "--config", cfg, "doctor")
+    line = next(line for line in out.splitlines() if "GNOME extension" in line)
+    assert fragment in line and ("[ OK ]" in line) is ok
+    assert code == (cli.EXIT_OK if ok else cli.EXIT_ERROR)
 
 
 # --- main error handling --------------------------------------------------------------------------

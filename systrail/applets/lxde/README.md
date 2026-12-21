@@ -12,3 +12,14 @@ If no icon appears:
 
 lxpanel draws tray icons at the panel height (often 24 px): the SysTrail mini graphs stay
 readable, the *text* indicator style (*Settings > Tray > Style*) is the most legible at that size.
+
+## No live curves in lxpanel
+
+lxpanel only offers the XEmbed **System Tray**, which embeds square icons at the panel height:
+the wide live mini panels of the GNOME, Plasma and XFCE applets (see `../README.md`) cannot be
+shown, and lxpanel has no generic "command output" plugin that displays an image. The SysTrail
+tray icons are therefore the only panel view on LXDE: there is no applet heartbeat, so they
+always stay visible (keep *Settings > Tray > Native panel applet* on *Automatic* or *Use tray
+icons only*; *Use the applet only* would hide everything). On LXQt the Status Notifier plugin
+shows the same square icons. The **Metric curves** popup (left click with
+`tray.click_action = "curves"`, or `systrail curves`) gives larger curves on demand.

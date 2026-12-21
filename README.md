@@ -18,6 +18,7 @@ desktop notifications, soft beeps or synthesized speech (Piper, Kokoro or espeak
 - [Supported platforms](#supported-platforms)
 - [Quick start](#quick-start)
 - [Installation](#installation)
+- [Starting SysTrail](#starting-systrail)
 - [Uninstallation](#uninstallation)
 - [Configuration](#configuration)
 - [Command-line usage](#command-line-usage)
@@ -33,6 +34,10 @@ desktop notifications, soft beeps or synthesized speech (Piper, Kokoro or espeak
 - **Metrics in the tray itself**: each tray icon is a live mini panel (time series with area
   fill, level bar, gauge or value), one or two series per icon (disk read/write, network in/out,
   CPU/GPU temperature), with the threshold line and blinking on alert.
+- **Live curves in the desktop panel**: the GNOME Shell extension (GNOME 40 to 49), the KDE
+  Plasma 6 widget and the XFCE genmon script draw one wide mini panel per indicator (curve,
+  threshold, value, alert border) directly in the panel, and the duplicate tray icons hide
+  themselves while the applet runs (`tray.native_applet`).
 - **46 metrics** in 10 families, each one individually enabled or disabled, with its own color
   and threshold:
 
@@ -51,7 +56,8 @@ desktop notifications, soft beeps or synthesized speech (Piper, Kokoro or espeak
 
 - **Grafana-like dashboard**: grid of time series, gauges, stat and bar gauge panels,
   configurable at any time from the settings dialog (changes apply live, no restart);
-  responsive: columns adapt to the window width.
+  organized in tabs (overview, CPU and memory, storage and network, temperature and power,
+  system; editable); responsive: columns adapt to the window width.
 - **Metric curves in the tray** (optional): a popup with one sparkline per metric, opened from
   the tray menu, a left click or `systrail curves`.
 - **Hardware and OS map**: CPU, memory, motherboard/BIOS, GPUs, disks, network interfaces,
@@ -138,6 +144,12 @@ Unattended installation with your own indicators and colors:
 
 `install.sh` performs, in order (every step can be skipped, see `./install.sh --help`):
 
+0. **Default language**: the very first question lists the 11 languages by their native names
+   (answer with a number or a code; the default comes from your locale). Every later message,
+   the yes/no hints (`[Y/n]`, `[O/n]` in French, `[J/n]` in German, `[S/n]` in Spanish...) and the accepted answers
+   (`y`, `yes`, `o`, `oui`, `j`, `ja`...) follow that language. `--language CODE`, `--yes` and
+   `--non-interactive` skip the question. `uninstall.sh` speaks the language saved in
+   `~/.config/systrail/config.json` (or your locale, or `--language CODE`).
 1. **Detection** of the distribution (`/etc/os-release` `ID` and `ID_LIKE`), the desktop
    environment (`XDG_CURRENT_DESKTOP`) and the display server (`XDG_SESSION_TYPE`), with a
    summary. Unsupported distributions are refused politely (override with `--distro`).
@@ -149,16 +161,39 @@ Unattended installation with your own indicators and colors:
 3. **Sensor access** (optional, default *no*): read access to the RAPL energy counters for the
    CPU power metrics, and the `drivetemp` module for SATA drive temperatures (see
    [Temperature and power monitoring](#temperature-and-power-monitoring)).
-4. **Application** in user space: virtual environment `~/.local/share/systrail/venv`
-   (`--system-site-packages`, so the distribution's Qt is used), `pip install` of the project,
-   Qt binding check (PySide6-Essentials from PyPI as a fallback), `~/.local/bin/systrail`,
-   application launcher, icon and manual page.
-5. **Desktop applet** for the detected desktop (see [Desktop applets](#desktop-applets)).
-6. **Voices** (optional): Piper with a voice for your language, and/or Kokoro.
-7. **Setup wizard**: language, tray indicators, colors, alert outputs.
-8. **Autostart** at login (`~/.config/autostart/systrail.desktop`, default *yes*), or a
-   systemd user unit with `--systemd`.
-9. **Start now** (default *yes*), detached, logging to `~/.local/state/systrail/systrail.log`.
+4. **Application** in user space: virtual environment `~/.local/share/systrail/venv` built with
+   the distribution interpreter `/usr/bin/python3` (never a Linuxbrew/pyenv/conda `python3`
+   found first in `PATH`; override with `--python PATH` or `SYSTRAIL_PYTHON`; a venv built by
+   another interpreter is rebuilt), `--system-site-packages` so the distribution's Qt is used,
+   `pip install -U pip "setuptools>=61" wheel`, `pip install` of the project, then checks: Qt
+   really works (`QtGui`/`QtWidgets` imported and an offscreen `QApplication` created; the
+   missing system libraries are named otherwise; PySide6-Essentials from PyPI as a fallback),
+   `import systrail, systrail.cli` and the installed version. Then `~/.local/bin/systrail`, the
+   launcher `~/.local/bin/systrail-start`, the application menu entry, icon and manual page.
+5. **Desktop applet** for the detected desktop (see [Desktop applets](#desktop-applets)). On
+   GNOME the extension matching `gnome-shell --version` is copied and verified (✓/✗:
+   `metadata.json`, uuid, `extension.js`, your GNOME version listed), then *Enable the SysTrail
+   GNOME extension (live curves in the top bar)? [Y/n]* (`--gnome-extension=yes|no`). A fresh
+   copy is enabled through `gsettings` (recorded and reverted by `uninstall.sh`; you are asked
+   before allowing user extensions if they are disabled), its state is checked (`ACTIVE`, or the
+   journal command to run on `ERROR`/`OUT OF DATE`) and, once SysTrail runs, its heartbeat
+   proves that it draws the curves. On Wayland it becomes active at the next login. When the
+   extension cannot run, the tray icons stay. On KDE the Plasma widget is verified with
+   `kpackagetool6 --list`.
+6. **Voices** (optional): the installer first shows which engine would speak the chosen language
+   (Piper voice, Kokoro voice or espeak-ng) and asks *Use Français for spoken alerts? [O/n]*;
+   answering *no* opens the language menu (`--voice-language CODE` answers it). The Piper voice
+   and the Kokoro voice name (`ff_siwis` for French...) of that language are then installed.
+7. **Setup wizard**: tray indicators, colors, alert outputs (the language questions are already
+   answered and passed with `--language` and `--voice-language`).
+8. **Autostart** at login (`~/.config/autostart/systrail.desktop`, default *yes*, runs
+   `systrail-start --quiet`), or a systemd user unit with `--systemd`.
+9. **Start now** (default *yes*) through the launcher (see
+   [Starting SysTrail](#starting-systrail)): on GNOME/X11 the shell is reloaded so that the
+   extension just installed shows up, the RAPL group just granted is activated with `sg`, the
+   process is started detached (log `~/.local/state/systrail/systrail.log`) and checked to be
+   still alive after 3 s (the end of the log is printed otherwise). On Wayland, KDE and XFCE the
+   remaining manual step is printed instead.
 
 Main options:
 
@@ -167,8 +202,12 @@ Main options:
 | `-n`, `--dry-run` | print every action without executing anything (no sudo, pip or network) |
 | `-y`, `--yes` | accept every default answer |
 | `--non-interactive` | no question at all (implies `--yes`), non-interactive wizard |
-| `--metrics LIST`, `--colors LIST`, `--language CODE` | wizard answers for unattended installs |
+| `--language CODE` | interface language (en, fr, de, nl, es, pt, id, zh-Hant, ja, ru, ko); skips the first question |
+| `--voice-language CODE` | language of the spoken alerts (default: the interface language) |
+| `--metrics LIST`, `--colors LIST` | wizard answers for unattended installs |
+| `--python PATH` | interpreter of the virtual environment (default `/usr/bin/python3`) |
 | `--no-packages`, `--no-applet`, `--no-voices` | skip a step |
+| `--gnome-extension=yes\|no` | enable the SysTrail GNOME extension without asking (default: ask, yes with `--yes`) |
 | `--piper`, `--kokoro` | install the voices without asking |
 | `--rapl-access`, `--drivetemp` | grant sensor access without asking (see below) |
 | `--autostart` / `--no-autostart`, `--systemd` | login startup |
@@ -197,6 +236,29 @@ cmake -S . -B build -DCMAKE_INSTALL_PREFIX=/usr/local -DPython3_EXECUTABLE=/usr/
 cmake --build build && ctest --test-dir build --output-on-failure
 sudo cmake --install build        # sources + launcher; -DSYSTRAIL_USE_PIP=ON to use pip --prefix
 ```
+
+## Starting SysTrail
+
+Once installed, start (or bring back) SysTrail at any time with the launcher, also available as
+`./load-and-start-systrail.sh` in the source directory:
+
+```bash
+systrail-start                # load the desktop integration if needed, then start detached
+systrail-start --dashboard    # start, or open the dashboard of the running instance
+systrail-start --restart      # stop the running instance and start again
+systrail-start --dry-run      # print the plan without doing anything
+systrail-start --yes          # also re-enable a disabled GNOME extension without asking
+```
+
+It locates the installation, checks that the virtual environment can import SysTrail, checks the
+session (`DISPLAY`/`WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`), loads the GNOME extension (reloading
+GNOME Shell on X11 only; `--no-shell-reload` skips it; on Wayland it prints that you must log out
+once), reminds you to load `drivetemp` (`--sudo` loads it), opens the dashboard when SysTrail
+already runs (or `--settings`), starts it with the `systrail` group active (`sg`) when the RAPL
+membership is not effective yet, rotates the log and verifies the process is still alive.
+Other options: `--foreground`, `--language CODE`, `--quiet`, `--prefix DIR`. The XDG autostart
+entry runs `systrail-start --quiet` (falling back to `systrail run` when the launcher is
+missing).
 
 ## Uninstallation
 
@@ -276,8 +338,23 @@ espeak-ng. All engines run **offline**.
 | Kokoro | `./install.sh --kokoro` (`pip install kokoro-onnx soundfile`, ~330 MB) | `~/.local/share/systrail/voices/kokoro/kokoro-v1.0.onnx`, `voices-v1.0.bin` from the [kokoro-onnx releases](https://github.com/thewh1teagle/kokoro-onnx/releases) |
 | espeak-ng | distribution package | none |
 
-Piper voice selected for each language (downloads are verified: SHA-256 from Hugging Face when
-advertised, non-empty files, valid JSON configuration):
+The spoken language is `voice.language` (*Settings > Alerts > Voice language*; `auto`, the
+default, follows the interface language), so French alerts are read by a French voice:
+
+- Piper: a configured model of another language (read from its `.onnx.json`
+  `language.code`, else from its file name) is replaced by a downloaded model of the spoken
+  language (`pt` accepts `pt_BR`/`pt_PT`, `zh-Hant` accepts `zh_TW`/`zh_CN`). When there is
+  none, *Settings > Alerts* shows a warning and a **Download voice for Français** button
+  (background download into `voices/piper/` with progress and cancel; the Piper model field is
+  then filled in).
+- Kokoro: the voice name must match the language (`a`/`b` English, `f` French, `e` Spanish,
+  `p` Portuguese, `j` Japanese, `z` Mandarin); otherwise the language default is used
+  (`ff_siwis`, `ef_dora`, `pf_dora`, `jf_alpha`, `zf_xiaobei`, `af_heart`).
+- espeak-ng speaks every supported language.
+
+Piper voice selected for each language (the same table is used by the installer and by the
+settings download button; downloads are verified: SHA-256 from Hugging Face when advertised in
+the installer, non-empty files, valid JSON configuration):
 
 | Language | Piper voice | Notes |
 |---|---|---|
@@ -317,6 +394,10 @@ Test the outputs from *Settings > Alerts* (test buttons) or `systrail doctor`.
 | GNOME 40-44 | `systrail/applets/gnome/legacy/systrail@systrail.local` | same as above |
 | KDE Plasma 6 | `systrail/applets/kde/org.systrail.monitor` | `kpackagetool6 --type Plasma/Applet --install <dir>`, then *Add Widgets... > SysTrail* (Plasma 5 is not supported by the widget; use the tray icons) |
 | XFCE | `systrail/applets/xfce/systrail-genmon` | *Panel > Add New Items... > Generic Monitor*, command `~/.local/bin/systrail-genmon`, period 2 s |
+
+The applets draw live curves (one mini panel per indicator) and send a heartbeat; with
+`tray.native_applet = auto` (default) SysTrail hides its tray icons while an applet is active.
+See [docs/12](docs/12-desktop-integration.md#panel-applets).
 
 The applets read the live state file `$XDG_RUNTIME_DIR/systrail/state.json` written by the
 running tray, so they cost nothing when SysTrail is not running.

@@ -1,13 +1,18 @@
 # SysTrail plasmoid for KDE Plasma
 
-On KDE Plasma the SysTrail tray icons already appear in the system tray (StatusNotifierItem):
-no applet is needed. This plasmoid is an optional alternative that shows the indicator values as
-colored text directly in a panel, and every collected metric in its popup.
+On KDE Plasma the SysTrail tray icons already appear in the system tray (StatusNotifierItem),
+as small squares. This plasmoid draws **live curves** directly in a panel instead: one mini
+panel per enabled indicator (QML `Canvas`: gradient curve, second metric, dashed threshold,
+label and value, blinking red border on alert), and in its popup a larger curve per indicator
+with min/max, the active alerts and Dashboard / Metric curves / Settings buttons.
 
 It reads the state file written by the running tray application
-(`$XDG_RUNTIME_DIR/systrail/state.json`) every 2 seconds with the `executable` data engine of
+(`$XDG_RUNTIME_DIR/systrail/state.json`) every second with the `executable` data engine of
 `org.kde.plasma.plasma5support` (running `cat`). Keep SysTrail running with *Settings > General >
-Write the state file read by desktop applets* enabled.
+Write the state file read by desktop applets* enabled. Every 5 seconds the widget runs
+`systrail applet-heartbeat kde` (and `--remove` when it is removed), so that SysTrail hides its
+duplicate tray icons (*Settings > Tray > Native panel applet*); `systrail` must be in the
+`PATH` of plasmashell (`~/.local/bin` with the installer).
 
 ## Installation (Plasma 6, per user)
 

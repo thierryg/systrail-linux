@@ -47,6 +47,7 @@ import collections
 import glob
 import importlib
 import importlib.util
+import json
 import logging
 import os
 import subprocess
@@ -79,10 +80,12 @@ KOKORO_LANGUAGES: Dict[str, Tuple[str, str]] = {
     "zh-Hant": ("cmn", "zf_xiaobei"),
 }
 KOKORO_FALLBACK = ("en-us", "af_heart")
-#: Kokoro lang code -> voice name prefixes valid for it.
+#: Kokoro lang code -> voice name prefixes valid for it (Kokoro's first letter: a/b English
+#: US/UK, f French, e Spanish, i Italian, p Brazilian Portuguese, j Japanese, z Mandarin,
+#: h Hindi).
 KOKORO_VOICE_PREFIXES: Dict[str, Tuple[str, ...]] = {
     "en-us": ("a", "b"), "en-gb": ("b", "a"), "fr-fr": ("f",), "es": ("e",), "pt-br": ("p",),
-    "ja": ("j",), "cmn": ("z",),
+    "ja": ("j",), "cmn": ("z",), "it": ("i",), "hi": ("h",),
 }
 
 #: UI language -> espeak-ng voice.
@@ -123,6 +126,33 @@ def voice_search_dirs(engine: str, env: Optional[Mapping[str, str]] = None) -> L
     and its ``<engine>/`` subdirectory, where the installer stores them."""
     base = voices_dir(env)
     return [base, os.path.join(base, engine)]
+
+
+def model_language(path: str) -> str:
+    """Locale of a Piper voice model (``"fr_FR"``): its ``.onnx.json`` ``language.code`` (or
+    ``espeak.voice``), else the file name prefix before the first ``-``; "" when unknown."""
+    try:
+        with open(path + ".json", encoding="utf-8") as handle:
+            data = json.load(handle)
+        language = data.get("language") or {}
+        code = language.get("code") if isinstance(language, dict) else None
+        if not code:
+            espeak = data.get("espeak") or {}
+            code = espeak.get("voice") if isinstance(espeak, dict) else None
+        if isinstance(code, str) and code:
+            return code.replace("-", "_")
+    except (OSError, ValueError, AttributeError):
+        pass
+    name = os.path.basename(path)
+    return name.split("-", 1)[0] if "-" in name else ""
+
+
+def model_matches(locale: str, language: str) -> bool:
+    """True when a Piper model locale suits a SysTrail language (same primary language: so
+    ``pt`` accepts pt_BR and pt_PT, ``zh-Hant`` accepts zh_TW and zh_CN)."""
+    if not locale:
+        return False
+    return locale.split("_")[0].lower() == language.split("-")[0].lower()
 
 
 def speech_language(cfg: VoiceConfig, interface_language: str) -> str:
@@ -267,20 +297,37 @@ class PiperSpeaker(EngineSpeaker):
         self._voices: Dict[str, Any] = {}
 
     @staticmethod
-    def find_model(cfg: VoiceConfig, language: str,
-                   env: Optional[Mapping[str, str]] = None) -> Optional[str]:
-        """Voice model for ``language``: the configured one, else ``voices/<lang>*.onnx`` with
-        its ``.onnx.json``, else an English voice; ``None`` when nothing is found."""
-        if cfg.piper_model:
-            path = os.path.expanduser(cfg.piper_model)
-            return path if os.path.isfile(path) else None
-        prefixes = PIPER_PREFIXES.get(language, (language.split("-")[0],)) + PIPER_PREFIXES["en"]
-        for prefix in prefixes:
+    def language_model(language: str, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
+        """A downloaded model of ``language`` in the voices directories (no fallback)."""
+        for prefix in PIPER_PREFIXES.get(language, (language.split("-")[0],)):
             for folder in voice_search_dirs("piper", env):
                 for path in sorted(glob.glob(os.path.join(folder, f"{prefix}*.onnx"))):
                     if os.path.isfile(path + ".json"):
                         return path
         return None
+
+    @staticmethod
+    def find_model(cfg: VoiceConfig, language: str,
+                   env: Optional[Mapping[str, str]] = None) -> Optional[str]:
+        """Voice model for ``language``.
+
+        The configured model when it speaks the language; otherwise a downloaded model of the
+        language (``voices/`` or ``voices/piper/``), which replaces a configured model of
+        another language (an English voice would read French text); otherwise the configured
+        model anyway, else an English voice; ``None`` when nothing is found.
+        """
+        configured = os.path.expanduser(cfg.piper_model) if cfg.piper_model else ""
+        if configured and os.path.isfile(configured) \
+                and model_matches(model_language(configured), language):
+            return configured
+        found = PiperSpeaker.language_model(language, env)
+        if found is not None:
+            if configured:
+                log.info("piper: %s does not speak %s; using %s", configured, language, found)
+            return found
+        if configured:
+            return configured if os.path.isfile(configured) else None
+        return PiperSpeaker.language_model("en", env)
 
     @classmethod
     def backend(cls, runner: CommandRunner) -> Optional[str]:
@@ -541,6 +588,23 @@ class SerializedSpeaker(Speaker):
         if thread is not None:
             thread.join(timeout)
         self.inner.close()
+
+
+def voice_mismatch(cfg: VoiceConfig, language: str, engine: str,
+                   env: Optional[Mapping[str, str]] = None) -> str:
+    """Translated hint when ``engine`` cannot speak ``language`` with the voices available
+    ("" when it can). espeak-ng speaks every supported language."""
+    from systrail.i18n import LANGUAGES, tr
+
+    name = LANGUAGES.get(language, language)
+    if engine == "piper":
+        model = PiperSpeaker.find_model(cfg, language, env)
+        if model is None or not model_matches(model_language(model), language):
+            return tr("No Piper voice for {language}: download one (Settings > Alerts) or use "
+                      "another engine", language=name)
+    elif engine == "kokoro" and language not in KOKORO_LANGUAGES:
+        return tr("Kokoro has no voice for {language}: use Piper or espeak-ng", language=name)
+    return ""
 
 
 def available_tts_engines(runner: Optional[CommandRunner] = None,

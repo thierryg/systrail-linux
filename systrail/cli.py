@@ -15,6 +15,8 @@ Commands
                     a running tray applies the change at once
 ``wizard``          interactive first-run setup (metrics shown in the tray, colors, alerts)
 ``doctor``          diagnose the environment (Qt binding, tray support, sources, TTS engines)
+``applet-heartbeat`` refresh (or ``--remove``) the native panel applet heartbeat (no Qt)
+``render-panel``    render the live mini panels of the state file to a PNG (XFCE genmon)
 
 Everything except ``run``, ``dashboard``, ``settings`` and the ``--window`` options works without
 Qt, over SSH or in a terminal. ``--lang`` applies to the whole session, including the tray started
@@ -27,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 import threading
 import time
@@ -371,7 +374,66 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     results.append(_check(tr("Notifications"), notify_probe))
     results.append(_check(tr("Text-to-speech"), tts_probe))
     results.append(_check(tr("Configuration"), config_probe))
+    from systrail.platform import gnome_extension
+    if gnome_extension.is_gnome() or any(os.path.isdir(d) for d in gnome_extension.extension_dirs()):
+        results.append(_check(tr("GNOME extension"), lambda: gnome_extension.describe(
+            gnome_extension.extension_status())))
     return EXIT_OK if all(results) else EXIT_ERROR
+
+
+def cmd_applet_heartbeat(args: argparse.Namespace) -> int:
+    """Write the heartbeat of a native panel applet (Plasma widget, scripts); no Qt needed."""
+    from systrail.ui.heartbeat import (HeartbeatError, remove_heartbeat, valid_applet_name,
+                                       write_heartbeat)
+    if not valid_applet_name(args.name):
+        print(tr("Invalid applet name: {name}", name=args.name), file=sys.stderr)
+        return EXIT_USAGE
+    if args.remove:
+        remove_heartbeat()
+        return EXIT_OK
+    try:
+        write_heartbeat(args.name, pid=args.pid)
+    except HeartbeatError as exc:
+        print(tr("error: {message}", message=exc), file=sys.stderr)
+        return EXIT_ERROR
+    return EXIT_OK
+
+
+def cmd_render_panel(args: argparse.Namespace) -> int:
+    """Render the mini panels of the state file into a PNG (offscreen Qt, no engine)."""
+    import os
+    import tempfile
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"        # headless: never touch the display
+    try:
+        from systrail.ui.panelstrip import render_state
+        from systrail.ui.qt import QtGui
+    except SysTrailError as exc:                       # QtUnavailableError
+        print(tr("error: {message}", message=exc), file=sys.stderr)
+        return EXIT_ERROR
+    from systrail.config import paths
+    state_path = args.state or str(paths.state_file())
+    try:
+        with open(state_path, encoding="utf-8") as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        state = None                                   # not running: greyed panels
+    app = QtGui.QGuiApplication.instance() or QtGui.QGuiApplication(sys.argv[:1])
+    image = render_state(state, args.width, args.height)
+    directory = os.path.dirname(os.path.abspath(args.output))
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".panel-", suffix=".png", dir=directory)
+    os.close(fd)
+    try:
+        if not image.save(tmp, "PNG"):
+            print(tr("error: {message}", message=f"cannot write {args.output}"), file=sys.stderr)
+            return EXIT_ERROR
+        os.replace(tmp, args.output)                   # genmon never reads a partial image
+        tmp = ""
+    finally:
+        if tmp and os.path.exists(tmp):
+            os.unlink(tmp)
+    del app
+    return EXIT_OK
 
 
 # --- parser -----------------------------------------------------------------------------------
@@ -430,6 +492,20 @@ def build_parser() -> argparse.ArgumentParser:
     wiz.add_argument("wizard_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
     sub.add_parser("doctor", help="diagnose the environment")
+
+    beat = sub.add_parser("applet-heartbeat",
+                          help="refresh the native panel applet heartbeat (hides the tray icons)")
+    beat.add_argument("name", help="applet name: gnome, kde, xfce, ...")
+    beat.add_argument("--pid", type=int, help="process id of the applet host (optional)")
+    beat.add_argument("--remove", action="store_true", help="delete the heartbeat (applet off)")
+
+    rp = sub.add_parser("render-panel", help="render the live mini panels to a PNG image")
+    rp.add_argument("-o", "--output", required=True, help="PNG file to write")
+    rp.add_argument("--width", type=int, choices=range(16, 401), metavar="W",
+                    help="width of each mini panel in pixels (default: tray.applet_width)")
+    rp.add_argument("--height", type=int, default=24, choices=range(12, 201), metavar="H",
+                    help="height in pixels (default: 24)")
+    rp.add_argument("--state", help="state file to read (default: the live state file)")
     return parser
 
 
@@ -495,6 +571,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "config": cmd_config,
         "wizard": cmd_wizard,
         "doctor": cmd_doctor,
+        "applet-heartbeat": cmd_applet_heartbeat,
+        "render-panel": cmd_render_panel,
     }
     try:
         return handlers[command](args)

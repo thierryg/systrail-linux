@@ -172,12 +172,28 @@ class AlertDispatcher:                        # Facade + Command; non-blocking (
 `$XDG_RUNTIME_DIR/systrail/state.json`, atomic write at each poll, mode 0600:
 
 ```json
-{"version": 1, "timestamp": 1797754988.6, "language": "fr",
- "metrics": {"cpu.usage": {"value": 12.5, "text": "12 %", "short": "CPU",
-                            "label": "Utilisation CPU", "color": "#3b82f6", "alert": false}},
- "indicators": [{"id": "cpu", "label": "CPU", "metrics": ["cpu.usage"]}],
+{"version": 2, "timestamp": 1797754988.6, "language": "fr", "interval": 2.0, "window": 60,
+ "applet": {"width": 56, "blink": true, "show_threshold": true, "mode": "auto"},
+ "metrics": {"cpu.usage": {"value": 12.5, "text": "12 %", "compact": "12%", "short": "CPU",
+                            "label": "Utilisation CPU", "color": "#3b82f6", "alert": false,
+                            "unit": "percent", "max": 100.0, "threshold": 90,
+                            "history": [10.2, 11, null, 12.5],
+                            "min_text": "10 %", "max_text": "13 %"}},
+ "indicators": [{"id": "cpu", "label": "CPU", "metrics": ["cpu.usage"], "style": "graph",
+                 "enabled": true, "show_value": true}],
  "alerts": [{"key": "cpu.temperature", "message": "..."}]}
 ```
+
+Version 2 only adds keys to version 1. `history` (at most 60 points, oldest first, `null` for
+gaps, 3 significant digits) is present for the metrics of the enabled indicators when the
+writer receives the engine `History` (`build_state(..., history=...)`).
+
+### applet heartbeat — `systrail/ui/heartbeat.py` (no Qt import in it)
+
+`$XDG_RUNTIME_DIR/systrail/applet.json`, `{"applet": "gnome", "pid": 1234, "timestamp": ...}`
+(`pid` optional), rewritten every 5 s by an enabled native applet and deleted when it is
+disabled. `NativeAppletWatcher` hides the Qt tray icons while it is younger than 15 s,
+according to `tray.native_applet` (`auto` | `always` | `never`).
 
 ### CLI (integrator): `systrail [run|dashboard|inventory|metrics|logs|config|wizard|doctor]`
 

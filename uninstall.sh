@@ -29,6 +29,8 @@ source "${SCRIPT_DIR}/scripts/lib/common.sh"
 source "${SCRIPT_DIR}/scripts/lib/packages.sh"
 # shellcheck source=scripts/lib/sensors.sh
 source "${SCRIPT_DIR}/scripts/lib/sensors.sh"
+# shellcheck source=scripts/lib/gnome.sh
+source "${SCRIPT_DIR}/scripts/lib/gnome.sh"
 
 DRY_RUN=0
 ASSUME_YES=0
@@ -203,6 +205,46 @@ stop_instance() {
     fi
 }
 
+# gs_restore ACTION KEY ITEM - revert one org.gnome.shell list change (printed in a dry run).
+gs_restore() {
+    local action="$1" key="$2" item="$3" rc=0
+    if [[ "${DRY_RUN}" == 1 ]]; then
+        printf '[dry-run] gsettings: %s %s in %s %s\n' "${action}" "${item}" "${GNOME_SHELL_SCHEMA}" "${key}"
+        return 0
+    fi
+    gs_list_change "${action}" "${key}" "${item}" || rc=$?
+    case "${rc}" in
+        0) info "$(t "GNOME setting {key} restored" key="${key}")" ;;
+        1) ;;
+        *) debug "cannot edit ${key}" ;;
+    esac
+}
+
+# restore_gnome_settings COUNT - undo the gsettings changes recorded by the installer: SysTrail's
+# uuid leaves enabled-extensions (also when it was enabled through gnome-extensions, COUNT > 0
+# means some extension was installed), a uuid removed from disabled-extensions is put back and
+# disable-user-extensions gets its previous value.
+restore_gnome_settings() {
+    local count="$1" uuid
+    local -a enabled=() disabled=() user=()
+    mapfile -t enabled < <(entries gnome-gsettings-enabled)
+    mapfile -t disabled < <(entries gnome-gsettings-disabled)
+    mapfile -t user < <(entries gnome-gsettings-user-extensions)
+    if [[ "${count}" -gt 0 || -n "${enabled[0]:-}" ]]; then
+        [[ "${DRY_RUN}" == 1 ]] || have gsettings || return 0
+        gs_restore remove enabled-extensions "${GNOME_UUID}"
+    fi
+    for uuid in "${enabled[@]}"; do
+        [[ -n "${uuid}" && "${uuid}" != "${GNOME_UUID}" ]] && gs_restore remove enabled-extensions "${uuid}"
+    done
+    for uuid in "${disabled[@]}"; do
+        [[ -n "${uuid}" ]] && gs_restore add disabled-extensions "${uuid}"
+    done
+    if [[ "${user[0]:-}" == true ]]; then
+        run gsettings set "${GNOME_SHELL_SCHEMA}" disable-user-extensions true || true
+    fi
+}
+
 remove_desktop_integration() {
     section "$(t "Desktop integration")"
     local uuid id tool="" path
@@ -222,6 +264,7 @@ remove_desktop_integration() {
         fi
     done
     remove_path "${DATADIR}/gnome-shell/extensions/${GNOME_UUID}"
+    restore_gnome_settings "${#uuids[@]}"
 
     local -a plasmoids=()
     mapfile -t plasmoids < <(entries plasmoid)

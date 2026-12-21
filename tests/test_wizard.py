@@ -630,3 +630,9 @@ def test_main_interactive_skips_questions_given_on_command_line(tmp_path, monkey
     assert cfg.language == "de" and cfg.voice.language == "ko" and cfg.voice.enabled
     assert not any("Sprache [" in p or "Language [" in p for p in prompts)
     assert not any(p.startswith(("Voice language", "Sprachausgabe")) for p in prompts)
+
+
+def test_main_kokoro_voice_flag(tmp_path):
+    path = tmp_path / "config.json"
+    assert wizard.main(["--non-interactive", "--config", str(path), "--kokoro-voice", "ff_siwis"]) == 0
+    assert read_config(path).voice.kokoro_voice == "ff_siwis"

@@ -297,6 +297,36 @@ def styles_strip(history, config, path: Path, scale: int) -> None:
     print(f"  {path.relative_to(ROOT)} ({image.width()}x{image.height()})")
 
 
+def applet_strip(history, config, path: Path, scale: int) -> None:
+    """Live mini panels of the native panel applets, drawn by ``systrail render-panel``.
+
+    The state document is built from the screenshot history (CPU above its threshold, so one
+    panel shows the red alert border) and rendered at ``scale`` times the GNOME 42 top bar
+    height (26 px panels inside a 32 px bar).
+    """
+    import json
+    import time
+    from systrail import cli
+    from systrail.ui.alertstate import ActiveAlert
+    from systrail.ui.statefile import build_state
+
+    samples = {key: history.latest(key) for key in history.keys()}
+    alerts = [ActiveAlert("cpu.temperature", "CPU temperature is high", 88, 85, NOW)]
+    cfg = config.copy()
+    cfg.metric("cpu.temperature").threshold.enabled = True
+    cfg.metric("cpu.temperature").threshold.value = 85.0
+    doc = build_state(cfg, samples, alerts, "en", NOW, history=history)
+    doc["timestamp"] = time.time()                 # fresh: not greyed
+    with tempfile.TemporaryDirectory() as tmp:
+        state = Path(tmp) / "state.json"
+        state.write_text(json.dumps(doc), encoding="utf-8")
+        code = cli.main(["render-panel", "--state", str(state), "--output", str(path),
+                         "--width", str(cfg.tray.applet_width * scale),
+                         "--height", str(26 * scale)])
+    if code != 0:
+        raise RuntimeError(f"render-panel failed with exit code {code}")
+
+
 def fixture_inventory():
     """Inventory of a test fixture machine (no information about the build host)."""
     from systrail.collectors.base import FakeRunner, SysFS
@@ -455,6 +485,7 @@ def main(argv: List[str] = None) -> int:
 
     tray_strip(history, config, out / "tray.png", args.scale)
     styles_strip(history, config, out / "tray-styles.png", args.scale)
+    applet_strip(history, config, out / "applet-curves.png", args.scale)
 
     from systrail.ui.dashboard import DashboardWindow
     alerts: Callable[[], List[str]] = lambda: ["cpu.usage"]  # noqa: E731

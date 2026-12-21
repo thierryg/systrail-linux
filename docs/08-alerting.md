@@ -133,7 +133,12 @@ without a sound file.
 
 ## Text-to-speech
 
-The voice speaks the alert message in the user interface language.
+The voice speaks the alert message in the **voice language**: `voice.language` (*Settings >
+Alerts > Voice language*, wizard, installer `--voice-language`), where `auto`, the default,
+means the interface language. `speech_language(cfg, ui)` resolves it, and every speaker calls
+it before each message, so a live change of either language takes effect at the next alert. The
+dispatcher rebuilds the spoken text in that language (`build_message(..., language=)` and
+`tr_in`), so the notification may be in French while the voice speaks Japanese.
 
 | Engine | Class | Requirements | Notes |
 |---|---|---|---|
@@ -147,24 +152,63 @@ a warning, then to `NullSpeaker`.
 
 **Voice selection.**
 
-* *Piper.* `PiperSpeaker.find_model()` uses `voice.piper_model` when set. Otherwise it looks in
-  `~/.local/share/systrail/voices/` (and its `piper/` subfolder) for the first `*.onnx` whose
-  name starts with a prefix of the language (`PIPER_PREFIXES`, for example `fr_FR`, `fr`), then
-  for an English voice. The installer downloads one voice per language from the Piper voice
+* *Piper.* `PiperSpeaker.find_model()` keeps `voice.piper_model` only when it speaks the
+  language: `model_language()` reads the model's locale from its `.onnx.json`
+  (`"language": {"code": "fr_FR"}`, else `espeak.voice`), else from the file name prefix, and
+  `model_matches()` compares the primary language (so `pt` accepts `pt_BR` and `pt_PT`,
+  `zh-Hant` accepts `zh_TW` and `zh_CN`). A model of another language is replaced by a
+  downloaded model of the spoken language: `language_model()` looks in
+  `~/.local/share/systrail/voices/` and its `piper/` subfolder for the first `*.onnx` with its
+  `.onnx.json` whose name starts with a prefix of the language (`PIPER_PREFIXES`, for example
+  `fr_FR`, `fr`). When there is none, the configured model is kept (better than silence) and
+  `voice_mismatch(cfg, language, engine)` returns the translated hint "No Piper voice for
+  {language}: download one (Settings > Alerts) or use another engine", shown in the settings.
+  Without a configured model the last resort is an English voice. The installer downloads one voice per language from the Piper voice
   repository (`scripts/lib/voices.sh`), and the prefixes prefer exactly those voices:
   Portuguese looks for `pt_BR` first (the interface is Brazilian Portuguese, the installer
   downloads `pt_BR-faber-medium`), Traditional Chinese accepts `zh_CN-huayan-medium`. Piper has
   no voice for Indonesian, Japanese and Korean. The speed is honored by every Piper path: the
   CLI gets `--length_scale 1/speed`; with the Python module, piper-tts 1.2 receives
   `length_scale` and piper-tts 1.3 and later receive `syn_config=SynthesisConfig(length_scale=...)`.
-  For these languages `find_model()` falls back to the English voice, which reads the text
-  poorly. Select `espeak` (all three languages) or `kokoro` (Japanese) as the engine for them.
+  For these languages the settings show the mismatch hint and no download button. Select
+  `espeak` (all three languages) or `kokoro` (Japanese) as the engine for them.
 * *Kokoro.* `KOKORO_LANGUAGES` maps the UI language to a Kokoro language and a default voice
   (`en` → `en-us`/`af_heart`, `fr` → `fr-fr`/`ff_siwis`, `es`, `pt` → `pt-br`, `ja`,
-  `zh-Hant` → `cmn`). `voice.kokoro_voice` is used when it fits the language. Other languages
-  fall back to American English.
+  `zh-Hant` → `cmn`). `voice.kokoro_voice` is used only when its first letter fits the
+  language (`KOKORO_VOICE_PREFIXES`: `a`/`b` English, `f` French, `e` Spanish, `i` Italian, `p`
+  Portuguese, `j` Japanese, `z` Mandarin, `h` Hindi); otherwise the language default is used, so
+  `af_heart` never reads French text. Other languages fall back to American English and
+  `voice_mismatch()` returns "Kokoro has no voice for {language}: use Piper or espeak-ng". The
+  installer passes the language default to the wizard (`--kokoro-voice`).
 * *eSpeak NG.* `ESPEAK_VOICES` maps each language to an eSpeak voice. Speed is
   `175 × speed` words per minute and amplitude `150 × volume`.
+
+**Voice download.** `systrail/alerting/voices.py` holds `PIPER_VOICES`, the voice of each
+language (the same table as `PIPER_VOICES` in `scripts/lib/voices.sh`;
+`tests/test_alerting_voices.py` checks that they are identical). The **Download voice for
+{language}** button of *Settings > Alerts* calls `download_piper_voice()` in a worker thread:
+model then configuration from `huggingface.co/rhasspy/piper-voices`, written as `.part` files
+and renamed, JSON configuration validated, partial files removed on error or cancel. A
+`QProgressDialog` shows the progress (signals queued to the GUI thread) and its Cancel button
+stops the transfer. Success fills the Piper model field; errors are shown under the button and
+never raised. The downloader is injectable, so the tests run offline.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant P as AlertsPage
+    participant T as Worker thread
+    participant H as huggingface.co
+    U->>P: Download voice for Français
+    P->>P: QProgressDialog, Event cancel
+    P->>T: download_piper_voice("fr", voices_dir, progress)
+    T->>H: GET fr_FR-siwis-medium.onnx
+    T-->>P: download_progress(done, total)
+    T->>H: GET fr_FR-siwis-medium.onnx.json
+    T->>T: json.load (validation)
+    T-->>P: download_finished(path, "")
+    P->>P: piper_model = path, refresh_voice_hint()
+```
 
 **Rendering and playback.** `EngineSpeaker._play_wav()` renders to a temporary WAV, scales it to
 `voice.volume` (`scale_wav_volume`), plays it with the `AudioPlayer` chain and deletes it.

@@ -605,3 +605,80 @@ def test_available_engines_find_installer_layout_without_config(env, monkeypatch
             open(os.path.join(base, sub, name), "w").close()
     runner = FakeRunner({"piper": "", "espeak-ng": ""})
     assert available_tts_engines(runner, VoiceConfig(), env) == ["piper", "kokoro", "espeak"]
+
+
+# --- voice / language consistency -------------------------------------------------------------------
+def write_model(folder, name, code=None):
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name)
+    open(path, "w").close()
+    with open(path + ".json", "w") as handle:
+        handle.write('{"language": {"code": "%s"}}' % code if code else "{}")
+    return path
+
+
+@pytest.mark.parametrize("locale, language, ok", [
+    ("fr_FR", "fr", True), ("en_US", "fr", False), ("pt_PT", "pt", True), ("pt_BR", "pt", True),
+    ("zh_CN", "zh-Hant", True), ("zh_TW", "zh-Hant", True), ("", "en", False), ("ja_JP", "ko", False),
+])
+def test_model_matches(locale, language, ok):
+    assert tts.model_matches(locale, language) is ok
+
+
+def test_model_language_from_json_then_name(tmp_path):
+    assert tts.model_language(write_model(str(tmp_path), "voice.onnx", "de_DE")) == "de_DE"
+    assert tts.model_language(write_model(str(tmp_path), "fr_FR-siwis-medium.onnx")) == "fr_FR"
+    assert tts.model_language(str(tmp_path / "plain.onnx")) == ""
+
+
+def test_configured_english_model_replaced_by_downloaded_language_model(env):
+    english = write_model(os.path.join(voices_dir(env), "piper"), "en_US-lessac-medium.onnx", "en_US")
+    french = write_model(os.path.join(voices_dir(env), "piper"), "fr_FR-siwis-medium.onnx", "fr_FR")
+    cfg = VoiceConfig(piper_model=english)
+    assert PiperSpeaker.find_model(cfg, "fr", env) == french
+    assert PiperSpeaker.find_model(cfg, "en", env) == english
+    assert tts.voice_mismatch(cfg, "fr", "piper", env) == ""
+
+
+def test_configured_model_kept_with_hint_when_no_language_model(env):
+    english = write_model(os.path.join(voices_dir(env), "piper"), "en_US-lessac-medium.onnx", "en_US")
+    cfg = VoiceConfig(piper_model=english)
+    assert PiperSpeaker.find_model(cfg, "ru", env) == english
+    hint = tts.voice_mismatch(cfg, "ru", "piper", env)
+    assert "Русский" in hint and "Piper" in hint
+
+
+def test_zh_hant_and_pt_accept_regional_models(env):
+    folder = os.path.join(voices_dir(env), "piper")
+    zh = write_model(folder, "zh_CN-huayan-medium.onnx", "zh_CN")
+    pt = write_model(folder, "pt_PT-tugao-medium.onnx", "pt_PT")
+    assert PiperSpeaker.find_model(VoiceConfig(piper_model=zh), "zh-Hant", env) == zh
+    assert PiperSpeaker.find_model(VoiceConfig(piper_model=pt), "pt", env) == pt
+    assert tts.voice_mismatch(VoiceConfig(piper_model=pt), "pt", "piper", env) == ""
+
+
+def test_kokoro_and_espeak_mismatch_hints(env):
+    assert "Kokoro" in tts.voice_mismatch(VoiceConfig(), "ko", "kokoro", env)
+    assert tts.voice_mismatch(VoiceConfig(), "ja", "kokoro", env) == ""
+    assert tts.voice_mismatch(VoiceConfig(), "ko", "espeak", env) == ""
+    assert tts.voice_mismatch(VoiceConfig(), "fr", "piper", env) != ""     # nothing downloaded
+
+
+@pytest.mark.parametrize("language, configured, expected", [
+    ("fr", "af_heart", "ff_siwis"), ("en", "bf_emma", "bf_emma"), ("ja", "ff_siwis", "jf_alpha"),
+    ("es", "", "ef_dora"), ("de", "ff_siwis", "af_heart"),
+])
+def test_kokoro_voice_follows_language(language, configured, expected):
+    assert kokoro_voice(language, configured) == expected
+
+
+def test_piper_language_change_live_switches_model(env, no_modules):
+    folder = os.path.join(voices_dir(env), "piper")
+    english = write_model(folder, "en_US-lessac-medium.onnx", "en_US")
+    write_model(folder, "fr_FR-siwis-medium.onnx", "fr_FR")
+    language = {"value": "en"}
+    speaker = PiperSpeaker(VoiceConfig(piper_model=english), FakeRunner(), env=env,
+                           language=lambda: language["value"])
+    assert PiperSpeaker.find_model(speaker.cfg, speaker.speech_language(), env) == english
+    language["value"] = "fr"
+    assert PiperSpeaker.find_model(speaker.cfg, speaker.speech_language(), env).endswith("fr_FR-siwis-medium.onnx")

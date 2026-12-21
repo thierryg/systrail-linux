@@ -1,5 +1,23 @@
 /* SysTrail GNOME Shell extension. MIT License. */
-.systrail-panel-label {
+.systrail-panels {
+    spacing: 3px;
+}
+
+.systrail-menu-text {
+    min-width: 7em;
+    padding-right: 12px;
+}
+
+.systrail-menu-title {
+    font-weight: bold;
+}
+
+.systrail-menu-value {
     font-feature-settings: "tnum";
-    font-size: 0.95em;
+}
+
+.systrail-menu-range {
+    font-size: 0.85em;
+    color: #8e9297;
+    font-feature-settings: "tnum";
 }

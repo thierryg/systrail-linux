@@ -82,14 +82,21 @@ item.
 | `tray.click_action` | enum | `"dashboard"` | `dashboard`, `curves` | Left click on a tray icon: open the dashboard, or toggle the metric curves popup. |
 | `tray.curves_metrics` | list of keys | `[]` | catalog keys | Metrics of the curves popup, in catalog order; empty = every collected metric. Listed metrics are always collected. |
 | `tray.curves_window_s` | int | `300` | 30 … 3600 | Time span of the curves popup sparklines, in seconds. |
+| `tray.native_applet` | enum | `"auto"` | `auto`, `always`, `never` | Native panel applet (GNOME extension, Plasma widget, XFCE genmon) and tray icons: `auto` hides the Qt tray icons while an applet heartbeat is fresh, `always` never shows them (applet only), `never` always shows them. |
+| `tray.applet_width` | int | `56` | 24 … 200 | Width of each live mini panel drawn by the native panel applets, in pixels (exported in the state file as `applet.width`). |
 | `dashboard.panels` | list | see below | ≥ 1 item | Ordered list of dashboard panels. |
 | `dashboard.panels[].id` | string | — | unique | Unique identifier of the panel. |
 | `dashboard.panels[].title` | string | — |  | Panel title. |
 | `dashboard.panels[].type` | enum | `"timeseries"` | `timeseries`, `gauge`, `stat`, `bargauge` | Panel visualization. |
 | `dashboard.panels[].metrics` | list of keys | — | 1–8 catalog keys | One to eight metric keys. |
 | `dashboard.panels[].width` | int | `2` | 1 … 4 | Width in grid columns. |
-| `dashboard.columns` | int | `4` | 1 … 8 | Number of grid columns of the dashboard. |
+| `dashboard.panels[].tab` | string | `"overview"` |  | Id of the tab showing the panel (empty or unknown = first tab). |
+| `dashboard.columns` | int | `4` | 1 … 8 | Maximum number of grid columns (fewer on narrow windows). |
 | `dashboard.range_s` | int | `300` | 30 … 86400 | Displayed time range in seconds (clamped to the history span). |
+| `dashboard.tabs` | list | `overview`<br>`cpu-memory`<br>`storage-network`<br>`thermal-power`<br>`system` | ≥ 1 item | Ordered list of dashboard tabs. Missing in older files: the default tabs are added and known panels placed in their default tab. |
+| `dashboard.tabs[].id` | string | — | unique | Unique identifier of the tab, referenced by `panels[].tab`. |
+| `dashboard.tabs[].title` | string | — | non-empty | Tab title (default titles are translated). |
+| `dashboard.current_tab` | string | `"overview"` |  | Tab shown when the dashboard opens (the last one used). |
 | `notifications.enabled` | bool | `true` |  | Global switch of desktop notifications. |
 | `notifications.timeout_ms` | int | `8000` | 0 … 600000 | Display time requested from the notification server (`expire_timeout`); `0` asks to keep the notification until it is dismissed. |
 | `notifications.urgency` | enum | `"normal"` | `low`, `normal`, `critical` | Urgency hint of the FIRING/REMINDER notifications (RESOLVED is always `low`). |
@@ -122,20 +129,38 @@ item.
 ### Default dashboard panels
 
 <!-- BEGIN GENERATED: panels -->
-| Panel id | Title | Type | Width | Metrics |
-|---|---|---|:-:|---|
-| `cpu` | CPU usage | `timeseries` | 2 | `cpu.usage`, `cpu.iowait` |
-| `memory` | Memory usage | `timeseries` | 2 | `memory.usage`, `memory.swap` |
-| `cpu-gauge` | CPU usage | `gauge` | 1 | `cpu.usage` |
-| `ram-gauge` | Memory usage | `gauge` | 1 | `memory.usage` |
-| `gpu-gauge` | GPU usage | `gauge` | 1 | `gpu.usage` |
-| `power-stat` | System power | `stat` | 1 | `power.total`, `power.energy` |
-| `disk` | Disk I/O | `timeseries` | 2 | `disk.read`, `disk.write` |
-| `network` | Network traffic | `timeseries` | 2 | `network.rx`, `network.tx` |
-| `load` | Load average | `timeseries` | 2 | `cpu.load1`, `cpu.load5`, `cpu.load15` |
-| `temperatures` | Temperatures | `timeseries` | 2 | `cpu.temperature`, `gpu.temperature`, `sensors.disk_temperature`, `sensors.temperature` |
-| `power` | Power consumption | `timeseries` | 2 | `power.total`, `power.cpu`, `gpu.power` |
-| `filesystems` | Filesystems | `bargauge` | 2 | `filesystem.usage`, `filesystem.inodes` |
+| Tab | Panel id | Title | Type | Width | Metrics |
+|---|---|---|---|:-:|---|
+| Overview | `cpu` | CPU usage | `timeseries` | 2 | `cpu.usage`, `cpu.iowait` |
+| Overview | `memory` | Memory usage | `timeseries` | 2 | `memory.usage`, `memory.swap` |
+| Overview | `cpu-gauge` | CPU usage | `gauge` | 1 | `cpu.usage` |
+| Overview | `ram-gauge` | Memory usage | `gauge` | 1 | `memory.usage` |
+| Overview | `gpu-gauge` | GPU usage | `gauge` | 1 | `gpu.usage` |
+| Overview | `power-stat` | System power | `stat` | 1 | `power.total`, `power.energy` |
+| Overview | `disk` | Disk I/O | `timeseries` | 2 | `disk.read`, `disk.write` |
+| Overview | `network` | Network traffic | `timeseries` | 2 | `network.rx`, `network.tx` |
+| CPU and memory | `cpu-detail` | CPU time | `timeseries` | 2 | `cpu.usage`, `cpu.iowait`, `cpu.steal` |
+| CPU and memory | `cpu-frequency` | CPU frequency | `timeseries` | 2 | `cpu.frequency` |
+| CPU and memory | `load` | Load average | `timeseries` | 2 | `cpu.load1`, `cpu.load5`, `cpu.load15` |
+| CPU and memory | `pressure` | Pressure stall (PSI) | `timeseries` | 2 | `pressure.cpu`, `pressure.memory`, `pressure.io` |
+| CPU and memory | `memory-detail` | Memory | `timeseries` | 2 | `memory.usage`, `memory.swap`, `memory.dirty` |
+| CPU and memory | `gpu` | GPU | `timeseries` | 2 | `gpu.usage`, `gpu.memory` |
+| Storage and network | `disk-detail` | Disk throughput | `timeseries` | 2 | `disk.read`, `disk.write` |
+| Storage and network | `disk-activity` | Disk activity | `timeseries` | 2 | `disk.iops`, `disk.busy` |
+| Storage and network | `network-detail` | Network throughput | `timeseries` | 2 | `network.rx`, `network.tx` |
+| Storage and network | `network-health` | Network errors and connections | `timeseries` | 2 | `network.errors`, `network.connections` |
+| Storage and network | `filesystems` | Filesystems | `bargauge` | 4 | `filesystem.usage`, `filesystem.inodes` |
+| Temperature and power | `temperatures` | Temperatures | `timeseries` | 2 | `cpu.temperature`, `gpu.temperature`, `sensors.disk_temperature`, `sensors.temperature` |
+| Temperature and power | `power` | Power consumption | `timeseries` | 2 | `power.total`, `power.cpu`, `gpu.power` |
+| Temperature and power | `cpu-temp-gauge` | CPU temperature | `gauge` | 1 | `cpu.temperature` |
+| Temperature and power | `energy-stat` | Energy consumed | `stat` | 1 | `power.energy`, `power.platform` |
+| Temperature and power | `fans` | Fans | `timeseries` | 2 | `sensors.fan` |
+| Temperature and power | `throttling` | CPU throttling | `timeseries` | 2 | `cpu.throttling` |
+| System | `processes` | Processes and threads | `timeseries` | 2 | `system.processes`, `system.threads` |
+| System | `kernel-activity` | Context switches and interrupts | `timeseries` | 2 | `cpu.context_switches`, `cpu.interrupts` |
+| System | `uptime-stat` | Uptime | `stat` | 1 | `system.uptime` |
+| System | `zombies-stat` | Zombie processes | `stat` | 1 | `system.zombies` |
+| System | `fd` | Open files | `timeseries` | 2 | `system.file_descriptors` |
 <!-- END GENERATED: panels -->
 
 The default tray indicators are listed in the

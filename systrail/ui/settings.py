@@ -12,17 +12,19 @@ widgets, which takes effect only once applied.
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from systrail.config.schema import (INDICATOR_STYLES, LOG_SOURCES, URGENCIES, VOICE_ENGINES,
-                                    AppConfig, IndicatorConfig)
+                                    AppConfig, IndicatorConfig, VoiceConfig)
 from systrail.core import catalog
-from systrail.errors import SysTrailError
-from systrail.i18n import LANGUAGES, N_, tr
+from systrail.errors import SysTrailError, TTSError
+from systrail.i18n import LANGUAGES, N_, resolve_language, tr
 from systrail.ui.labels import STYLE_NAMES, family_name, unit_input
 from systrail.ui.log_view import PRIORITY_NAMES
 from systrail.ui.qt import QtCore, QtGui, QtWidgets, Signal, exec_
+from systrail.ui.qt_i18n import ask_yes_no, translate_buttons
 from systrail.ui.theme import apply_theme, resolve_theme
 
 log = logging.getLogger(__name__)
@@ -328,6 +330,9 @@ class TrayPage(SettingsPage):
     """Tray indicators (one icon each) and icon rendering options."""
 
     title = N_("Tray")
+    #: ``tray.native_applet`` choices (see systrail.ui.appletwatch).
+    NATIVE_APPLET_NAMES = {"auto": N_("Automatic"), "always": N_("Use the applet only"),
+                           "never": N_("Use tray icons only")}
 
     def __init__(self, parent: object = None) -> None:
         super().__init__(parent)
@@ -385,14 +390,22 @@ class TrayPage(SettingsPage):
         iform.addRow("", self.show_threshold)
         self.blink = QtWidgets.QCheckBox(tr("Blink when in alert"))
         iform.addRow("", self.blink)
+        # Native panel applets (GNOME extension, Plasma widget, XFCE genmon): live curves.
+        self.native_applet = _combo(self.NATIVE_APPLET_NAMES)
+        self.native_applet.setToolTip(tr("Automatic hides the tray icons while a GNOME, Plasma "
+                                         "or XFCE panel applet shows the live curves."))
+        iform.addRow(tr("Native panel applet"), self.native_applet)
+        self.applet_width = _spin(24, 200, 0, " px", 4)
+        iform.addRow(tr("Applet panel width"), self.applet_width)
         right.addWidget(icons)
 
         # Optional "metric curves" popup (one sparkline per metric, opened from the tray).
         curves = QtWidgets.QGroupBox(tr("Metric curves in the tray"))
         cform = QtWidgets.QFormLayout(curves)
-        self.curves_on_click = QtWidgets.QCheckBox(
-            tr("Left click shows the metric curves (instead of the dashboard)"))
-        cform.addRow("", self.curves_on_click)
+        self.click_action = QtWidgets.QComboBox()
+        self.click_action.addItem(tr("Dashboard"), "dashboard")
+        self.click_action.addItem(tr("Metric curves"), "curves")
+        cform.addRow(tr("Left click"), self.click_action)
         self.curves_window = _spin(30, 3600, 0, " s", 30)
         cform.addRow(tr("Curves time window"), self.curves_window)
         self.curves_metrics = QtWidgets.QListWidget()
@@ -501,7 +514,9 @@ class TrayPage(SettingsPage):
         self.window.setValue(config.tray.window_s)
         self.show_threshold.setChecked(config.tray.show_threshold)
         self.blink.setChecked(config.tray.blink_on_alert)
-        self.curves_on_click.setChecked(config.tray.click_action == "curves")
+        _select(self.native_applet, config.tray.native_applet)
+        self.applet_width.setValue(config.tray.applet_width)
+        _select(self.click_action, config.tray.click_action)
         self.curves_window.setValue(config.tray.curves_window_s)
         selected = set(config.tray.curves_metrics)
         for i in range(self.curves_metrics.count()):
@@ -517,7 +532,9 @@ class TrayPage(SettingsPage):
         config.tray.window_s = int(self.window.value())
         config.tray.show_threshold = self.show_threshold.isChecked()
         config.tray.blink_on_alert = self.blink.isChecked()
-        config.tray.click_action = "curves" if self.curves_on_click.isChecked() else "dashboard"
+        config.tray.native_applet = self.native_applet.currentData()
+        config.tray.applet_width = int(self.applet_width.value())
+        config.tray.click_action = self.click_action.currentData()
         config.tray.curves_window_s = int(self.curves_window.value())
         config.tray.curves_metrics = [
             self.curves_metrics.item(i).data(Qt.ItemDataRole.UserRole)
@@ -526,16 +543,43 @@ class TrayPage(SettingsPage):
 
 
 # --- Alerts -----------------------------------------------------------------------------------
+#: Alert action -> translatable name (status messages of the "Test" buttons).
+ACTION_NAMES: Dict[str, str] = {"notify": N_("notification"), "beep": N_("beep"),
+                                "voice": N_("voice")}
+
+
+VoiceDownloader = Callable[[str, str, Callable[[int, int], bool]], str]
+
+
+def _default_voice_downloader(language: str, target: str,
+                              progress: Callable[[int, int], bool]) -> str:
+    from systrail.alerting.voices import download_piper_voice
+
+    return download_piper_voice(language, target, progress=progress, size_probe=True)
+
+
 class AlertsPage(SettingsPage):
     """Desktop notifications, soft beep and text-to-speech."""
 
     title = N_("Alerts")
     test_requested = Signal(str)
+    #: Emitted from the download thread (queued to the GUI thread): done, total bytes.
+    download_progress = Signal(int, int)
+    #: Emitted from the download thread: model path ("" on failure), error ("cancelled").
+    download_finished = Signal(str, str)
 
     def __init__(self, tts_engines: Optional[Callable[[], List[str]]] = None,
-                 parent: object = None) -> None:
+                 ui_language: Optional[Callable[[], str]] = None,
+                 voice_downloader: Optional[VoiceDownloader] = None,
+                 env: Optional[Mapping[str, str]] = None, parent: object = None) -> None:
         super().__init__(parent)
         self._tts_engines = tts_engines
+        self._ui_language = ui_language or (lambda: "auto")
+        self._downloader = voice_downloader or _default_voice_downloader
+        self._env = env
+        self._cancel = threading.Event()
+        self._download_thread: Optional[threading.Thread] = None
+        self._progress: Any = None
         layout = QtWidgets.QVBoxLayout(self)
         # notifications
         box = QtWidgets.QGroupBox(tr("Desktop notifications"))
@@ -580,13 +624,25 @@ class AlertsPage(SettingsPage):
         form.addRow(tr("Voice language"), self.voice_language)
         self.piper_model = self._path_row(form, tr("Piper voice model"), "*.onnx")
         self.kokoro_model = self._path_row(form, tr("Kokoro model"), "*.onnx")
-        self.kokoro_voices = self._path_row(form, tr("Kokoro voices"), "*.bin *.npz *.json")
+        self.kokoro_voices = self._path_row(form, tr("Kokoro voices file"), "*.bin *.npz *.json")
         self.kokoro_voice = QtWidgets.QLineEdit()
-        form.addRow(tr("Kokoro voice"), self.kokoro_voice)
+        form.addRow(tr("Kokoro voice name"), self.kokoro_voice)
         self.speed = _spin(0.5, 2.0, 2, " ×", 0.05)
         form.addRow(tr("Speed"), self.speed)
         self.voice_volume = _spin(0, 100, 0, " %", 5)
         form.addRow(tr("Volume"), self.voice_volume)
+        self.voice_hint = QtWidgets.QLabel()
+        self.voice_hint.setObjectName("Warning")
+        self.voice_hint.setWordWrap(True)
+        self.voice_hint.setStyleSheet("color: #d97706;")
+        self.voice_hint.hide()
+        form.addRow("", self.voice_hint)
+        self.download_voice = QtWidgets.QPushButton()
+        form.addRow("", self.download_voice)
+        self.voice_status = QtWidgets.QLabel()
+        self.voice_status.setObjectName("Muted")
+        self.voice_status.setWordWrap(True)
+        form.addRow("", self.voice_status)
         self.test_voice = QtWidgets.QPushButton(tr("Test voice"))
         form.addRow("", self.test_voice)
         layout.addWidget(box)
@@ -594,7 +650,125 @@ class AlertsPage(SettingsPage):
         self.test_notify.clicked.connect(lambda: self.test_requested.emit("notify"))
         self.test_beep.clicked.connect(lambda: self.test_requested.emit("beep"))
         self.test_voice.clicked.connect(lambda: self.test_requested.emit("voice"))
+        self.download_voice.clicked.connect(self.start_voice_download)
+        self.download_progress.connect(self._on_download_progress)
+        self.download_finished.connect(self._on_download_finished)
+        for combo in (self.engine, self.voice_language):
+            combo.currentIndexChanged.connect(lambda _index: self.refresh_voice_hint())
+        self.piper_model.textChanged.connect(lambda _text: self.refresh_voice_hint())
         self.fill_engines()
+        self.refresh_voice_hint()
+
+    # -- voice language consistency -------------------------------------------------------------
+    def effective_voice_language(self) -> str:
+        """Language the voice will speak: the voice language, or the interface language."""
+        code = self.voice_language.currentData() or "auto"
+        if code == "auto":
+            code = resolve_language(self._ui_language() or "auto")
+        return code
+
+    def effective_engine(self) -> str:
+        """Engine used: the chosen one, or the first available for ``auto``."""
+        engine = self.engine.currentData() or "auto"
+        if engine == "auto":
+            available = self._tts_engines() if self._tts_engines else []
+            engine = available[0] if available else "espeak"
+        return engine
+
+    def refresh_voice_hint(self) -> None:
+        """Show whether the engine has a voice for the language, and offer the Piper download."""
+        from systrail.alerting.tts import voice_mismatch
+        from systrail.alerting.voices import piper_voice_spec
+
+        language = self.effective_voice_language()
+        cfg = VoiceConfig(engine=self.engine.currentData() or "auto",
+                          piper_model=self.piper_model.text().strip(),
+                          kokoro_voice=self.kokoro_voice.text().strip(), language=language)
+        try:
+            hint = voice_mismatch(cfg, language, self.effective_engine(), self._env)
+        except Exception:  # noqa: BLE001 - a hint must never break the dialog
+            log.exception("voice hint failed")
+            hint = ""
+        self.voice_hint.setText(hint)
+        self.voice_hint.setVisible(bool(hint))
+        self.download_voice.setText(tr("Download voice for {language}",
+                                       language=LANGUAGES.get(language, language)))
+        self.download_voice.setVisible(bool(piper_voice_spec(language)))
+        self.download_voice.setEnabled(self._download_thread is None)
+
+    def start_voice_download(self) -> None:
+        """Download the Piper voice of the effective language in a worker thread."""
+        if self._download_thread is not None:
+            return
+        from systrail.alerting.tts import voices_dir
+
+        language = self.effective_voice_language()
+        self._cancel = threading.Event()
+        self._progress = QtWidgets.QProgressDialog(
+            tr("Downloading the Piper voice for {language}…",
+               language=LANGUAGES.get(language, language)), tr("Cancel"), 0, 0, self)
+        self._progress.setWindowTitle(tr("Download voice for {language}",
+                                         language=LANGUAGES.get(language, language)))
+        self._progress.setMinimumDuration(0)
+        self._progress.canceled.connect(self._cancel.set)
+        self._progress.show()
+        self.download_voice.setEnabled(False)
+        self.voice_status.setText("")
+        target = voices_dir(self._env)
+        self._download_thread = threading.Thread(
+            target=self._download_worker, args=(language, target), name="systrail-voice-download",
+            daemon=True)
+        self._download_thread.start()
+
+    def _download_worker(self, language: str, target: str) -> None:
+        from systrail.alerting.voices import DownloadCancelled
+
+        def progress(done: int, total: int) -> bool:
+            self.download_progress.emit(done, total)
+            return not self._cancel.is_set()
+
+        try:
+            path = self._downloader(language, target, progress)
+        except DownloadCancelled:
+            self.download_finished.emit("", "cancelled")
+        except TTSError as exc:
+            self.download_finished.emit("", str(exc))
+        except Exception as exc:  # noqa: BLE001 - isolation boundary of the worker thread
+            log.exception("voice download crashed")
+            self.download_finished.emit("", str(exc))
+        else:
+            self.download_finished.emit(path, "")
+
+    def _on_download_progress(self, done: int, total: int) -> None:
+        if self._progress is None:
+            return
+        if total > 0:
+            self._progress.setMaximum(100)
+            self._progress.setValue(min(100, int(done * 100 / total)))
+
+    def _on_download_finished(self, path: str, error: str) -> None:
+        if self._progress is not None:
+            self._progress.close()
+            self._progress = None
+        thread, self._download_thread = self._download_thread, None
+        if thread is not None:
+            thread.join(1.0)
+        if path:
+            self.piper_model.setText(path)
+            self.voice_status.setText(tr("Voice downloaded: {path}", path=path))
+        elif error == "cancelled":
+            self.voice_status.setText(tr("Download cancelled."))
+        else:
+            self.voice_status.setText(tr("Download failed: {error}", error=error))
+        self.refresh_voice_hint()
+
+    def wait_download(self, timeout: float = 10.0) -> bool:
+        """Block until the download thread ends (tests); True when it ended."""
+        thread = self._download_thread
+        if thread is not None:
+            thread.join(timeout)
+            return not thread.is_alive()
+        return True
 
     def _path_row(self, form: Any, label: str, pattern: str) -> "QtWidgets.QLineEdit":
         row = QtWidgets.QHBoxLayout()
@@ -646,6 +820,7 @@ class AlertsPage(SettingsPage):
         self.voice_enabled.setChecked(v.enabled)
         _select(self.engine, v.engine)
         _select(self.voice_language, v.language)
+        self.refresh_voice_hint()
         self.piper_model.setText(v.piper_model)
         self.kokoro_model.setText(v.kokoro_model)
         self.kokoro_voices.setText(v.kokoro_voices)
@@ -737,6 +912,8 @@ class SettingsDialog(QtWidgets.QDialog):
                  on_test: Optional[Callable[[str, AppConfig], None]] = None,
                  tts_engines: Optional[Callable[[], List[str]]] = None,
                  unavailable: Optional[Mapping[str, str]] = None,
+                 voice_downloader: Optional[VoiceDownloader] = None,
+                 env: Optional[Mapping[str, str]] = None,
                  parent: object = None) -> None:
         super().__init__(parent)
         self.setObjectName("SysTrailWindow")
@@ -751,7 +928,9 @@ class SettingsDialog(QtWidgets.QDialog):
         self.general = GeneralPage()
         self.metrics = MetricsPage(unavailable)
         self.tray = TrayPage()
-        self.alerts = AlertsPage(tts_engines)
+        self.alerts = AlertsPage(tts_engines,
+                                 ui_language=lambda: self.general.language.currentData(),
+                                 voice_downloader=voice_downloader, env=env)
         self.logs = LogsPage()
         self.pages: List[SettingsPage] = [self.general, self.metrics, self.tray, self.alerts,
                                           self.logs]
@@ -775,8 +954,11 @@ class SettingsDialog(QtWidgets.QDialog):
         self.buttons.button(buttons.Apply).clicked.connect(self.apply)
         self.buttons.button(buttons.RestoreDefaults).clicked.connect(
             lambda: self.restore_defaults(confirm=True))
+        translate_buttons(self.buttons)
         layout.addWidget(self.buttons)
         self.alerts.test_requested.connect(self._test)
+        self.general.language.currentIndexChanged.connect(
+            lambda _index: self.alerts.refresh_voice_hint())
         self.load(self._base)
 
     def load(self, config: AppConfig) -> None:
@@ -800,6 +982,7 @@ class SettingsDialog(QtWidgets.QDialog):
                 self.message.setText(tr("Cannot apply the settings: {error}", error=str(exc)))
                 return False
         self._base = config.copy()
+        translate_buttons(self.buttons)          # the language may just have changed
         self.message.setText(tr("Settings applied."))
         return True
 
@@ -809,11 +992,9 @@ class SettingsDialog(QtWidgets.QDialog):
 
     def restore_defaults(self, confirm: bool = True) -> None:
         if confirm:
-            answer = QtWidgets.QMessageBox.question(
-                self, tr("Restore defaults"),
-                tr("Reset every setting to its factory value? Nothing is saved until you "
-                   "click Apply or OK."))
-            if answer != QtWidgets.QMessageBox.StandardButton.Yes:
+            if not ask_yes_no(self, tr("Restore defaults"),
+                              tr("Reset every setting to its factory value? Nothing is saved "
+                                 "until you click Apply or OK.")):
                 return
         self.load(AppConfig())
         self.message.setText(tr("Factory settings loaded (not applied yet)."))
@@ -824,7 +1005,8 @@ class SettingsDialog(QtWidgets.QDialog):
             return
         try:
             self._on_test(action, self.result_config())
-            self.message.setText(tr("Test sent: {action}", action=action))
+            self.message.setText(tr("Test sent: {action}",
+                                    action=tr(ACTION_NAMES.get(action, action))))
         except Exception as exc:  # noqa: BLE001 - a failing test is reported, not fatal
             log.exception("alert test %s failed", action)
             self.message.setText(tr("Test failed: {error}", error=str(exc)))

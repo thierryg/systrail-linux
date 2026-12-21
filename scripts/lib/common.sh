@@ -50,6 +50,9 @@ info()    { printf '%s==>%s %s\n' "${C_BLUE}${C_BOLD}" "${C_RESET}" "$*"; }
 success() { printf '%s OK%s %s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}" "$*"; }
 warn()    { printf '%sWARN%s %s\n' "${C_YELLOW}${C_BOLD}" "${C_RESET}" "$*" >&2; }
 error()   { printf '%sERROR%s %s\n' "${C_RED}${C_BOLD}" "${C_RESET}" "$*" >&2; }
+# check_ok / check_fail TEXT - one line of a verification list.
+check_ok()   { printf '  %s✓%s %s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}" "$*"; }
+check_fail() { printf '  %s✗%s %s\n' "${C_RED}${C_BOLD}" "${C_RESET}" "$*"; }
 debug()   { if [[ "${VERBOSE}" == 1 ]]; then printf '%s  .. %s%s\n' "${C_DIM}" "$*" "${C_RESET}"; fi; }
 # note TEXT - indented explanatory text, word-wrapped at 92 columns (characters, not bytes,
 # so translated text wraps correctly; text without spaces, e.g. Japanese, is not split).

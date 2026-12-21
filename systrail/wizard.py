@@ -652,6 +652,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--piper-model", metavar="PATH", help="Piper voice model (.onnx)")
     parser.add_argument("--kokoro-model", metavar="PATH", help="Kokoro model (.onnx)")
     parser.add_argument("--kokoro-voices", metavar="PATH", help="Kokoro voices file (.bin)")
+    parser.add_argument("--kokoro-voice", metavar="NAME",
+                        help="Kokoro voice name, e.g. ff_siwis (French), jf_alpha (Japanese)")
     parser.add_argument("--config", metavar="PATH", help="configuration file to edit")
     return parser
 
@@ -681,6 +683,8 @@ def apply_options(config: AppConfig, args: argparse.Namespace) -> None:
         config.voice.kokoro_model = args.kokoro_model
     if args.kokoro_voices:
         config.voice.kokoro_voices = args.kokoro_voices
+    if args.kokoro_voice:
+        config.voice.kokoro_voice = args.kokoro_voice
 
 
 def _input(prompt: str) -> str:

@@ -169,6 +169,9 @@ class TrayController(QtCore.QObject):
         self._order: List[str] = []
         self.paused = False
         self.blink_on = True
+        # True while a native panel applet draws the indicators (see systrail.ui.appletwatch):
+        # the icons then stay created but hidden, so showing them again is instantaneous.
+        self.hidden = False
         self.menu_builder = TrayMenuBuilder(actions)
         self.menu = self.menu_builder.build(self.config, self.paused)
         self._blink = QtCore.QTimer(self)
@@ -256,7 +259,8 @@ class TrayController(QtCore.QObject):
             blank = QtGui.QPixmap(16, 16)
             blank.fill(QtGui.QColor(0, 0, 0, 0))
             icon.setIcon(QtGui.QIcon(blank))
-        icon.show()
+        if not self.hidden:
+            icon.show()
         return icon
 
     def _remove_icon(self, ident: str) -> None:
@@ -343,6 +347,22 @@ class TrayController(QtCore.QObject):
     def rebuild_menu(self) -> None:
         self.menu_builder.build(self.config, self.paused, self.menu)
 
+    def set_hidden(self, hidden: bool) -> bool:
+        """Hide (or show again) every tray icon; return True when the visibility changed.
+
+        Used to avoid duplicates while a native panel applet shows the same indicators.
+        """
+        hidden = bool(hidden)
+        if hidden == self.hidden:
+            return False
+        self.hidden = hidden
+        for ident in self._order:
+            icon = self.icons.get(ident)
+            if icon is not None:
+                (icon.hide if hidden else icon.show)()
+        log.info("tray icons %s", "hidden (native panel applet active)" if hidden else "shown")
+        return True
+
     def set_paused(self, paused: bool) -> None:
         self.paused = bool(paused)
         self.rebuild_menu()
@@ -351,7 +371,7 @@ class TrayController(QtCore.QObject):
     def show_message(self, title: str, body: str, urgency: str = "normal",
                      timeout_ms: int = 8000) -> bool:
         """Balloon message through the first tray icon (fallback notifier); False if none."""
-        if not self._order:
+        if not self._order or self.hidden:
             return False
         icon = self.icons[self._order[0]]
         kinds = QtWidgets.QSystemTrayIcon.MessageIcon

@@ -37,6 +37,8 @@ source "${SCRIPT_DIR}/scripts/lib/packages.sh"
 source "${SCRIPT_DIR}/scripts/lib/voices.sh"
 # shellcheck source=scripts/lib/sensors.sh
 source "${SCRIPT_DIR}/scripts/lib/sensors.sh"
+# shellcheck source=scripts/lib/gnome.sh
+source "${SCRIPT_DIR}/scripts/lib/gnome.sh"
 
 # --- options (defaults) --------------------------------------------------------------------------
 DRY_RUN=0
@@ -54,6 +56,7 @@ VOICE_LANGUAGE_OPT=""
 PYTHON_OPT=""
 DO_PACKAGES=1
 DO_APPLET=1
+GNOME_EXT_OPT="ask"          # --gnome-extension=yes|no: enable the SysTrail GNOME extension
 DO_VOICES=1
 WANT_PIPER="ask"
 WANT_KOKORO="ask"
@@ -79,6 +82,8 @@ PYTHON=""
 # Facts recorded by the steps so that the start step can load what needs loading.
 RAPL_GROUP_ADDED=0
 GNOME_EXT_INSTALLED=0
+GNOME_EXT_ENABLED=0          # the user accepted to enable it
+GNOME_EXT_ACTIVE=0           # the running shell reports it ENABLED/ACTIVE
 
 # Results of the voice step, passed to the wizard.
 PIPER_MODEL_PATH=""
@@ -121,6 +126,9 @@ Steps:
       --drivetemp         Load the drivetemp module (SATA drive temperatures) now and at boot
       --no-drivetemp      Do not ask about the drivetemp module (default answer: no)
       --no-applet         Do not install the desktop applet / panel extension
+      --gnome-extension=yes|no
+                          Enable the SysTrail GNOME extension (live curves in the top bar)
+                          without asking (default: ask; yes with --yes)
       --no-voices         Skip the optional Piper/Kokoro voices (no network access)
       --piper             Install Piper and a voice without asking
       --kokoro            Install Kokoro (~${KOKORO_APPROX_SIZE}) without asking
@@ -231,6 +239,13 @@ parse_args() {
             --drivetemp) WANT_DRIVETEMP="yes" ;;
             --no-drivetemp) WANT_DRIVETEMP="no" ;;
             --no-applet) DO_APPLET=0 ;;
+            --gnome-extension)
+                need_value "$1" "${2:-}"
+                case "$2" in
+                    yes|no) GNOME_EXT_OPT="$2" ;;
+                    *) die "$(t "invalid value for {option}: {value} (yes or no)" option="--gnome-extension" value="$2")" ;;
+                esac
+                shift ;;
             --no-voices) DO_VOICES=0 ;;
             --piper) WANT_PIPER="yes" ;;
             --kokoro) WANT_KOKORO="yes" ;;
@@ -358,6 +373,8 @@ setup_paths() {
 # translated labels with accented letters stay aligned).
 field() {
     local label="$1:" pad
+    # French typography: non-breaking space before the colon.
+    [[ "${UI_LANGUAGE}" == fr ]] && label="$1 :"
     pad=$((15 - ${#label}))
     ((pad > 0)) || pad=1
     printf '  %s%*s%s\n' "${label}" "${pad}" "" "$2"
@@ -778,15 +795,6 @@ step_application() {
 
 # --- step 4: desktop applet ------------------------------------------------------------------------
 
-# gnome_shell_major - major version of GNOME Shell (0 when not installed).
-gnome_shell_major() {
-    local out
-    have gnome-shell || { echo 0; return; }
-    out="$(gnome-shell --version 2>/dev/null || true)"
-    out="$(grep -oE '[0-9]+(\.[0-9]+)*' <<<"${out}" | head -n1 || true)"
-    version_major "${out:-0}"
-}
-
 # gnome_ext_enabled UUID - true when the extension is in the enabled list.
 gnome_ext_enabled() {
     have gnome-extensions || return 1
@@ -799,72 +807,57 @@ gnome_ext_present() {
     gnome-extensions list 2>/dev/null | grep -qxF -- "$1"
 }
 
-# gnome_enable UUID - enable an extension; fall back to editing the gsettings list directly when
-# the running shell does not know the extension yet (always the case right after copying it on
-# Wayland). The change then takes effect at the next login.
-gnome_enable() {
-    local uuid="$1" current updated
-    if [[ "${DRY_RUN}" == 1 ]]; then
-        run gnome-extensions enable "${uuid}"
-        return 0
-    fi
-    if have gnome-extensions && gnome-extensions enable "${uuid}" 2>/dev/null; then
-        return 0
-    fi
-    have gsettings || return 1
-    current="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null)" || return 1
-    updated="$(python3 - "${current}" "${uuid}" <<'PY'
-import ast
-import sys
-raw, uuid = sys.argv[1].strip(), sys.argv[2]
-if raw.startswith("@as"):
-    raw = raw[3:].strip()
-items = list(ast.literal_eval(raw or "[]"))
-if uuid not in items:
-    items.append(uuid)
-print(str(items))
-PY
-)" || return 1
-    gsettings set org.gnome.shell enabled-extensions "${updated}"
+# ask_gnome_extension - "Enable the SysTrail GNOME extension?" (--gnome-extension answers it).
+ask_gnome_extension() {
+    case "${GNOME_EXT_OPT}" in
+        yes) return 0 ;;
+        no) return 1 ;;
+    esac
+    ask_yes_no "$(t "Enable the SysTrail GNOME extension (live curves in the top bar)?")" y
 }
 
-# gnome_ext_max_version DIR - highest shell-version declared by DIR/metadata.json (0 if unknown).
-gnome_ext_max_version() {
-    python3 - "$1/metadata.json" <<'PY' 2>/dev/null || echo 0
-import json
-import sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as handle:
-        versions = json.load(handle).get("shell-version", [])
-    print(max(int(str(v).split(".")[0]) for v in versions))
-except (OSError, ValueError, TypeError):
-    print(0)
-PY
+# enable_appindicator_support - the Qt tray icons need AppIndicator/StatusNotifier support in
+# GNOME Shell; with the SysTrail extension they are only the fallback.
+enable_appindicator_support() {
+    local uuid
+    for uuid in "${APPINDICATOR_UUIDS[@]}"; do
+        if [[ "${DRY_RUN}" == 1 ]]; then
+            run gnome-extensions enable "${uuid}"
+            manifest_add gnome-ext-enable "${uuid}"
+            break
+        fi
+        if gnome_ext_present "${uuid}" && ! gnome_ext_enabled "${uuid}"; then
+            if gnome-extensions enable "${uuid}" 2>/dev/null; then
+                manifest_add gnome-ext-enable "${uuid}"
+            fi
+        fi
+    done
 }
 
+# install_gnome_applet - copy the variant of the SysTrail extension matching the running GNOME
+# Shell, verify the copy, enable it (after asking) and check its state.
 install_gnome_applet() {
-    local major src dest uuid declared
+    local major src dest variant rc
     major="$(gnome_shell_major)"
-    if ((major == 0)); then
+    if [[ "${major}" == 0 ]]; then
         warn "$(t "gnome-shell not found: GNOME extension skipped")"
         return 0
     fi
-    if ((major < 40)); then
+    if [[ -n "${major}" ]] && ((major < 40)); then
         warn "$(t "GNOME Shell {major} is too old for the SysTrail extension (40 or later required)" major="${major}")"
         return 0
     fi
-    if ((major >= 45)); then
-        src="$(find_applet "gnome/${GNOME_UUID}" "${GNOME_UUID}" "gnome-shell/${GNOME_UUID}")" || src=""
-        info "$(t "GNOME Shell {major}: ES module extension (GNOME 45 and later)" major="${major}")"
-        if [[ -n "${src}" ]]; then
-            declared="$(gnome_ext_max_version "${src}")"
-            if ((declared > 0 && major > declared)); then
-                warn "$(t "GNOME Shell {major} is newer than the versions declared by the SysTrail extension (up to {declared}); GNOME may refuse to load it until metadata.json lists {major}" major="${major}" declared="${declared}")"
-            fi
-        fi
-    else
+    variant="$(gnome_ext_variant "${major}")"
+    if [[ "${variant}" == legacy ]]; then
         src="$(find_applet "gnome/legacy/${GNOME_UUID}" "legacy/${GNOME_UUID}" "gnome-shell/legacy/${GNOME_UUID}")" || src=""
         info "$(t "GNOME Shell {major}: legacy extension (GNOME 40-44)" major="${major}")"
+    else
+        src="$(find_applet "gnome/${GNOME_UUID}" "${GNOME_UUID}" "gnome-shell/${GNOME_UUID}")" || src=""
+        if [[ -z "${major}" ]]; then
+            warn "$(t "cannot read the GNOME Shell version: installing the extension for GNOME 45 and later")"
+        else
+            info "$(t "GNOME Shell {major}: ES module extension (GNOME 45 and later)" major="${major}")"
+        fi
     fi
     if [[ -z "${src}" ]]; then
         warn "$(t "GNOME extension sources not found under {path}; skipped" path="${APPLETS_DIR}")"
@@ -876,23 +869,44 @@ install_gnome_applet() {
     fs_run cp -R "${src}" "${dest}"
     manifest_add gnome-ext "${GNOME_UUID}"
     manifest_add dir "${dest}"
-    gnome_enable "${GNOME_UUID}" || warn "$(t "could not enable {uuid}; enable it in the Extensions app" uuid="${GNOME_UUID}")"
-
-    # The tray icons themselves need AppIndicator/StatusNotifier support in GNOME Shell.
-    for uuid in "${APPINDICATOR_UUIDS[@]}"; do
-        if [[ "${DRY_RUN}" == 1 ]]; then
-            run gnome-extensions enable "${uuid}"
-            manifest_add gnome-ext-enable "${uuid}"
-            break
-        fi
-        if gnome_ext_present "${uuid}" && ! gnome_ext_enabled "${uuid}"; then
-            if gnome_enable "${uuid}"; then
-                manifest_add gnome-ext-enable "${uuid}"
-            fi
-        fi
-    done
-    # Loading it into the running shell is done (or explained) by the start step.
     GNOME_EXT_INSTALLED=1
+
+    info "$(t "Checking the SysTrail GNOME extension")"
+    # A dry run has copied nothing: check the sources that would be copied.
+    if ! gnome_ext_verify "$([[ "${DRY_RUN}" == 1 ]] && echo "${src}" || echo "${dest}")" "${GNOME_UUID}" "${major}"; then
+        warn "$(t "the SysTrail GNOME extension is incomplete; the SysTrail tray icons are used instead")"
+        enable_appindicator_support
+        return 0
+    fi
+
+    if ask_gnome_extension; then
+        if gnome_ext_enable "${GNOME_UUID}"; then
+            GNOME_EXT_ENABLED=1
+            check_ok "$(t "SysTrail GNOME extension enabled")"
+        else
+            check_fail "$(t "could not enable {uuid}; enable it in the Extensions app" uuid="${GNOME_UUID}")"
+        fi
+    else
+        info "$(t "SysTrail GNOME extension not enabled: the SysTrail tray icons are used (enable it later in the Extensions app)")"
+    fi
+
+    # The Qt tray icons need AppIndicator/StatusNotifier support (fallback of the extension).
+    enable_appindicator_support
+
+    if [[ "${GNOME_EXT_ENABLED}" == 1 ]]; then
+        # Already scanned by the running shell (re-installation): check it now. A fresh copy is
+        # loaded by the shell reload of the start step (X11) or at the next login (Wayland).
+        if [[ "${DRY_RUN}" == 1 || "${SESSION}" == wayland ]] || gnome_ext_state "${GNOME_UUID}" >/dev/null; then
+            rc=0
+            gnome_ext_verify_state "${GNOME_UUID}" "${SESSION}" || rc=$?
+            [[ "${rc}" != 0 || "${DRY_RUN}" == 1 ]] || GNOME_EXT_ACTIVE=1
+        else
+            info "$(t "SysTrail GNOME extension: enabled, loaded when GNOME Shell reloads (start step)")"
+        fi
+        if [[ "${GNOME_EXT_ACTIVE}" == 1 ]]; then
+            info "$(t "the AppIndicator extension is only used as a fallback for the SysTrail tray icons")"
+        fi
+    fi
 }
 
 # plasma_major - major version of the Plasma desktop (0 when unknown): plasmashell --version,
@@ -938,6 +952,13 @@ install_kde_applet() {
     fs_run "${tool}" "${scope[@]}" --type Plasma/Applet "${action}" "${src}" \
         || { warn "$(t "{tool} failed; Plasma widget not installed" tool="${tool}")"; return 0; }
     manifest_add plasmoid "${PLASMOID_ID}"
+    if [[ "${DRY_RUN}" == 1 ]]; then
+        printf '[dry-run] %s %s --list --type Plasma/Applet | grep %s\n' "${tool}" "${scope[*]}" "${PLASMOID_ID}"
+    elif "${tool}" "${scope[@]}" --list --type Plasma/Applet 2>/dev/null | grep -qF -- "${PLASMOID_ID}"; then
+        check_ok "$(t "Plasma widget {id} installed" id="${PLASMOID_ID}")"
+    else
+        check_fail "$(t "Plasma widget {id} not listed by {tool}; the SysTrail tray icons are used" id="${PLASMOID_ID}" tool="${tool}")"
+    fi
     NOTES+=("$(t "KDE Plasma: right-click the panel > Add Widgets... > 'SysTrail' to add the widget.")")
 }
 
@@ -1119,7 +1140,11 @@ step_wizard() {
     [[ "${LANGUAGE_SOURCE}" != detected ]] && args+=(--language "${INSTALL_LANGUAGE}")
     args+=(--voice-language "$(voice_language_arg)")
     [[ -n "${PIPER_MODEL_PATH}" ]] && args+=(--piper-model "${PIPER_MODEL_PATH}")
-    [[ -n "${KOKORO_MODEL_PATH}" ]] && args+=(--kokoro-model "${KOKORO_MODEL_PATH}" --kokoro-voices "${KOKORO_VOICES_PATH}")
+    if [[ -n "${KOKORO_MODEL_PATH}" ]]; then
+        args+=(--kokoro-model "${KOKORO_MODEL_PATH}" --kokoro-voices "${KOKORO_VOICES_PATH}")
+        # The Kokoro voice of the spoken language (an American voice would read French text).
+        [[ -z "${KOKORO_VOICES[${VOICE_LANGUAGE}]-}" ]] || args+=(--kokoro-voice "${KOKORO_VOICES[${VOICE_LANGUAGE}]}")
+    fi
     manifest_add config "${CONFIG_DIR}"
     # The wizard writes the user configuration: it always runs as the user, even in system mode.
     if ! run "$(venv_python)" -m systrail.wizard "${args[@]}"; then
@@ -1178,7 +1203,7 @@ pending_notes() {
     if [[ "${RAPL_GROUP_ADDED}" == 1 ]] && ! rapl_group_effective; then
         NOTES+=("$(t "RAPL: the '{group}' group membership takes effect at your next login (restart SysTrail then to read the CPU power)." group="${SYSTRAIL_GROUP}")")
     fi
-    if [[ "${GNOME_EXT_INSTALLED}" == 1 ]]; then
+    if [[ "${GNOME_EXT_INSTALLED}" == 1 && "${GNOME_EXT_ENABLED}" == 1 && "${GNOME_EXT_ACTIVE}" == 0 ]]; then
         if [[ "${SESSION}" == wayland ]]; then
             NOTES+=("$(t "GNOME on Wayland: log out and back in to load the SysTrail extension.")")
         else
@@ -1193,7 +1218,7 @@ pending_notes() {
 install_launcher() {
     local dir="${APPDIR}/launcher" lib
     fs_run install -D -m 0755 "${SOURCE_DIR}/load-and-start-systrail.sh" "${dir}/load-and-start-systrail.sh"
-    for lib in common.sh sensors.sh; do
+    for lib in common.sh sensors.sh gnome.sh; do
         fs_run install -D -m 0644 "${SOURCE_DIR}/scripts/lib/${lib}" "${dir}/scripts/lib/${lib}"
     done
     manifest_add dir "${dir}"
@@ -1228,6 +1253,10 @@ step_start() {
         args+=(--dry-run --assume-installed)
         [[ "${GNOME_EXT_INSTALLED}" == 1 ]] && args+=(--assume-gnome-extension)
         [[ "${RAPL_GROUP_ADDED}" == 1 ]] && args+=(--assume-group-member)
+    fi
+    if [[ "${GNOME_EXT_INSTALLED}" == 1 ]]; then
+        # The question was answered above: the launcher must not ask it again.
+        args+=(--gnome-extension "$([[ "${GNOME_EXT_ENABLED}" == 1 ]] && echo yes || echo no)")
     fi
     if ! "${SOURCE_DIR}/load-and-start-systrail.sh" "${args[@]}"; then
         warn "$(t "SysTrail could not be started; see the messages above")"

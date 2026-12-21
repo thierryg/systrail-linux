@@ -2,7 +2,8 @@
 
 The "Edit dashboard" mode of the dashboard window manipulates a list of
 :class:`~systrail.config.schema.PanelConfig` through this small model, so that every operation
-(add, remove, move, update, range change) is validated in one place and unit tested without a
+(add, remove, move, update, range change, tab add/rename/remove/move, move a panel to another
+tab) is validated in one place and unit tested without a
 GUI. Each mutating method returns a *new* :class:`DashboardConfig` (immutability makes undo,
 cancellation and "apply live, save through ConfigStore" straightforward).
 """
@@ -10,10 +11,12 @@ cancellation and "apply live, save through ConfigStore" straightforward).
 from __future__ import annotations
 
 import copy
+import dataclasses
 import itertools
+import re
 from typing import List, Optional, Sequence
 
-from systrail.config.schema import PANEL_TYPES, DashboardConfig, PanelConfig
+from systrail.config.schema import PANEL_TYPES, DashboardConfig, DashboardTab, PanelConfig
 from systrail.core import catalog
 
 #: Time ranges offered by the dashboard selector, in seconds.
@@ -83,12 +86,94 @@ class DashboardModel:
         raise AssertionError("unreachable")  # pragma: no cover
 
     def _replace(self, panels: Sequence[PanelConfig]) -> DashboardConfig:
-        self._config = DashboardConfig(panels=list(panels), columns=self._config.columns,
-                                       range_s=self._config.range_s)
+        self._config = dataclasses.replace(self._config, panels=list(panels))
         return self.config
+
+    # -- tabs ----------------------------------------------------------------------------------
+    @property
+    def tabs(self) -> List[DashboardTab]:
+        return copy.deepcopy(self._config.tabs)
+
+    def tab_index(self, tab_id: str) -> int:
+        for i, tab in enumerate(self._config.tabs):
+            if tab.id == tab_id:
+                return i
+        raise DashboardEditError(f"no tab {tab_id!r}")
+
+    def panels_of(self, tab_id: str) -> List[PanelConfig]:
+        return copy.deepcopy(self._config.panels_of(tab_id))
+
+    def new_tab_id(self, title: str) -> str:
+        base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "tab"
+        used = {t.id for t in self._config.tabs}
+        if base not in used:
+            return base
+        for n in itertools.count(2):
+            if f"{base}-{n}" not in used:
+                return f"{base}-{n}"
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def add_tab(self, title: str, index: Optional[int] = None) -> DashboardConfig:
+        """Append (or insert) an empty tab and make it the current one."""
+        title = title.strip()
+        if not title:
+            raise DashboardEditError("tab title must not be empty")
+        tab = DashboardTab(self.new_tab_id(title), title)
+        tabs = list(self._config.tabs)
+        tabs.insert(len(tabs) if index is None else max(0, min(index, len(tabs))), tab)
+        self._config = dataclasses.replace(self._config, tabs=tabs, current_tab=tab.id)
+        return self.config
+
+    def rename_tab(self, tab_id: str, title: str) -> DashboardConfig:
+        title = title.strip()
+        if not title:
+            raise DashboardEditError("tab title must not be empty")
+        tabs = list(self._config.tabs)
+        tabs[self.tab_index(tab_id)] = DashboardTab(tab_id, title)
+        self._config = dataclasses.replace(self._config, tabs=tabs)
+        return self.config
+
+    def remove_tab(self, tab_id: str) -> DashboardConfig:
+        """Remove a tab and its panels (the last tab cannot be removed)."""
+        index = self.tab_index(tab_id)
+        if len(self._config.tabs) == 1:
+            raise DashboardEditError("the dashboard needs at least one tab")
+        doomed = {p.id for p in self._config.panels_of(tab_id)}
+        tabs = [t for t in self._config.tabs if t.id != tab_id]
+        panels = [p for p in self._config.panels if p.id not in doomed]
+        current = self._config.current_tab
+        if current == tab_id:
+            current = tabs[max(0, index - 1)].id
+        self._config = dataclasses.replace(self._config, tabs=tabs, panels=panels,
+                                           current_tab=current)
+        return self.config
+
+    def move_tab(self, tab_id: str, offset: int) -> DashboardConfig:
+        index = self.tab_index(tab_id)
+        tabs = list(self._config.tabs)
+        target = max(0, min(len(tabs) - 1, index + offset))
+        tabs.insert(target, tabs.pop(index))
+        self._config = dataclasses.replace(self._config, tabs=tabs)
+        return self.config
+
+    def set_current_tab(self, tab_id: str) -> DashboardConfig:
+        self.tab_index(tab_id)
+        self._config = dataclasses.replace(self._config, current_tab=tab_id)
+        return self.config
+
+    def move_panel_to_tab(self, panel_id: str, tab_id: str) -> DashboardConfig:
+        """Move a panel to the end of another tab."""
+        self.tab_index(tab_id)
+        panels = list(self._config.panels)
+        panel = copy.deepcopy(panels.pop(self.index_of(panel_id)))
+        panel.tab = tab_id
+        panels.append(panel)
+        return self._replace(panels)
 
     def add(self, panel: PanelConfig, index: Optional[int] = None) -> DashboardConfig:
         validate_panel(panel)
+        if panel.tab and panel.tab not in {t.id for t in self._config.tabs}:
+            raise DashboardEditError(f"no tab {panel.tab!r}")
         if any(p.id == panel.id for p in self._config.panels):
             raise DashboardEditError(f"duplicate panel id {panel.id!r}")
         panels = list(self._config.panels)
@@ -103,12 +188,19 @@ class DashboardModel:
         return self._replace(panels)
 
     def move(self, panel_id: str, offset: int) -> DashboardConfig:
-        """Move a panel ``offset`` positions (negative = towards the top-left)."""
+        """Move a panel ``offset`` positions within its tab (negative = towards the top-left)."""
         index = self.index_of(panel_id)
         panels = list(self._config.panels)
-        target = max(0, min(len(panels) - 1, index + offset))
-        panel = panels.pop(index)
-        panels.insert(target, panel)
+        tab = self._config.tab_of(panels[index])
+        siblings = [i for i, p in enumerate(panels) if self._config.tab_of(p) == tab]
+        position = siblings.index(index)
+        target = max(0, min(len(siblings) - 1, position + offset))
+        if target == position:
+            return self.config
+        order = [panels[i] for i in siblings]
+        order.insert(target, order.pop(position))
+        for slot, panel in zip(siblings, order):
+            panels[slot] = panel
         return self._replace(panels)
 
     def update(self, panel: PanelConfig) -> DashboardConfig:

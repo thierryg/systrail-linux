@@ -111,6 +111,20 @@ Optional view of every metric as a curve, directly from the tray (`systrail/ui/p
 - Updates: refreshed at each poll while visible only; rebuilt by `apply_config()` when the
   configuration or the language changes.
 
+### Live curves in the desktop panel
+
+SNI/AppIndicator hosts draw tray icons as small squares, so the GNOME Shell extension, the
+KDE Plasma widget and the XFCE genmon script can draw wider **live mini panels** directly in
+the desktop panel instead, from the `history` of the state file:
+
+![Live mini panels](assets/screenshots/applet-curves.png)
+
+While such an applet runs it publishes a heartbeat and `NativeAppletWatcher` hides the tray
+icons (`tray.native_applet`: *Automatic*, *Use the applet only*, *Use tray icons only*, in
+Settings → Tray → *Native panel applet*; panel width in *Applet panel width*). See
+[chapter 12](12-desktop-integration.md#panel-applets) for the applets, the heartbeat protocol
+and the `systrail render-panel` / `systrail applet-heartbeat` commands.
+
 ## Dashboard
 
 ![Dashboard, dark theme](assets/screenshots/dashboard.png)
@@ -137,6 +151,21 @@ into a `QImage` without a window, which the tests and the screenshot generator u
 
 ### Layout and editing
 
+* **Tabs.** The panels are grouped in tabs (`dashboard.tabs`, `PanelConfig.tab`): *Overview*,
+  *CPU and memory*, *Storage and network*, *Temperature and power* and *System* by default
+  (30 panels, see the configuration reference). A `QTabBar` under the toolbar switches tabs
+  (also `Ctrl+PgDown` / `Ctrl+PgUp`, `Ctrl+Tab` / `Ctrl+Shift+Tab`); only the panels of the
+  current tab are built and refreshed. The tab shown is remembered in `dashboard.current_tab`;
+  that quiet save does not rebuild the window when the configuration round trip comes back
+  (`DashboardWindow._same_layout()`). In edit mode tabs can be added (**＋**), renamed (double
+  click or context menu), reordered (drag, or *Move left/right*) and removed with their
+  panels after confirmation (the last tab cannot be removed); the panel editor has a **Tab**
+  field to move a panel to another tab. `DashboardModel` validates every tab operation
+  (`add_tab`, `rename_tab`, `remove_tab`, `move_tab`, `set_current_tab`,
+  `move_panel_to_tab`); moving a panel only reorders it within its tab. Configuration files
+  written before tabs existed are migrated on load: the default tabs are added, known panels
+  go to their default tab, other panels to *Overview*, and the default panels of the new tabs
+  are appended once.
 * **Grid.** `dashboard.columns` columns (4 by default). Each panel spans `width` columns (1 to
   4). `layout_grid()` flows the panels left to right and starts a new row when a panel does not
   fit.
@@ -145,7 +174,7 @@ into a `QImage` without a window, which the tests and the screenshot generator u
   (2 s × 900 polls = 30 min) the choices are 1, 5 and 15 min; the 1 min range is always
   offered.
 * **Edit mode.** *Edit dashboard* shows move, edit and remove buttons on each panel. *Add
-  panel* and *Edit* open `PanelEditorDialog`: title, type, width and metrics, chosen in a
+  panel* and *Edit* open `PanelEditorDialog`: title, tab, type, width and metrics, chosen in a
   family tree with up to 8 metrics.
 * **Persistence.** Each edit goes through `DashboardModel` (validation, new id generation,
   immutable copies). The window applies it at once and calls `on_change(DashboardConfig)`,
@@ -272,6 +301,7 @@ $ .venv/bin/python tools/screenshots.py            # writes docs/assets/screensh
 |---|---|
 | `tray.png` | Default indicators, an icon in alert and a paused icon |
 | `tray-styles.png` | The four styles with one and two series, dark and light |
+| `applet-curves.png` | Live mini panels of the native applets (`systrail render-panel`), one in alert |
 | `dashboard.png`, `dashboard-light.png` | Default dashboard in both themes, CPU panel in alert |
 | `settings.png` | Metrics page |
 | `settings-general.png`, `settings-tray.png`, `settings-alerts.png`, `settings-logs.png` | Other settings pages |

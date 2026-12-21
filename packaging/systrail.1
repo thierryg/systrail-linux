@@ -37,7 +37,7 @@ Print or follow the kernel log and syslog;
 Show or change the configuration; a running tray applies the change at once.
 .TP
 .B wizard
-Run the interactive setup wizard (indicators, colors, language, alert outputs).
+Run the interactive setup wizard (language, voice language, indicators, colors, alert outputs).
 .TP
 .B doctor
 Diagnose the environment (Qt binding, tray support, sensors, TTS engines).
@@ -48,16 +48,39 @@ Use another configuration file.
 .TP
 .BI \-\-lang " CODE"
 Interface language for this session only (not saved), including the tray started by \fBrun\fR.
+.SH LAUNCHER
+.B systrail\-start
+[\fB\-\-dashboard\fR|\fB\-\-settings\fR] [\fB\-\-restart\fR] [\fB\-\-foreground\fR]
+[\fB\-\-no\-shell\-reload\fR] [\fB\-\-sudo\fR] [\fB\-\-language\fR \fICODE\fR]
+[\fB\-\-prefix\fR \fIDIR\fR] [\fB\-\-yes\fR] [\fB\-\-gnome\-extension=\fR\fIyes|no\fR]
+[\fB\-\-dry\-run\fR] [\fB\-\-quiet\fR]
+.PP
+Load what the desktop needs and start SysTrail (also \fIload\-and\-start\-systrail.sh\fR in
+the source tree; the XDG autostart entry runs \fBsystrail\-start \-\-quiet\fR). It checks
+that the virtual environment imports SysTrail and that a graphical session is available,
+verifies the GNOME Shell extension (installed, enabled, state; a disabled extension is
+re-enabled after a question, only reported with \fB\-\-quiet\fR), loads it (on X11 it reloads GNOME Shell when the extension is not
+loaded yet; on Wayland it asks to log out once), reminds to load \fBdrivetemp\fR
+(\fB\-\-sudo\fR loads it), opens the dashboard or settings of a running instance
+(\fB\-\-restart\fR restarts it), starts the tray with the \fBsystrail\fR group active
+(\fBsg\fR) when the RAPL permission was just granted, and checks that it is still running
+after 3 seconds (otherwise the end of the log is printed); with the GNOME extension active it
+also waits for the extension's heartbeat (\fI$XDG_RUNTIME_DIR/systrail/applet.json\fR).
 .SH FILES
 .TP
 .I ~/.config/systrail/config.json
-User configuration (override with \fBSYSTRAIL_CONFIG\fR).
+User configuration (override with \fBSYSTRAIL_CONFIG\fR); \fBvoice.language\fR selects the
+language of the spoken alerts (\fBauto\fR: the interface language).
 .TP
 .I ~/.local/share/systrail/
 Virtual environment, voices and the install manifest.
 .TP
 .I ~/.local/state/systrail/systrail.log
-Log file of instances started by the installer.
+Log file of instances started by the installer or \fBsystrail\-start\fR (previous run in
+\fIsystrail.log.1\fR; \fIlauncher.log\fR holds the messages of \fBsystrail\-start \-\-quiet\fR).
+.TP
+.I ~/.local/share/systrail/voices/piper/
+Piper voices, downloaded by the installer or by \fBSettings > Alerts > Download voice\fR.
 .TP
 .I $XDG_RUNTIME_DIR/systrail/state.json
 Live state read by the desktop applets.

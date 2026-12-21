@@ -10,6 +10,8 @@ actually executed or written. The uninstaller is also run for real inside the fa
 
 from __future__ import annotations
 
+import json
+
 import os
 import shutil
 import stat
@@ -328,7 +330,7 @@ def test_already_installed_packages_are_skipped_and_not_recorded(env):
 
 
 def test_everything_installed_means_no_package_manager(env):
-    from_list = ("python3 python3-venv python3-pip python3-pyqt5 python3-pyqt5.qtsvg libnotify-bin "
+    from_list = ("python3 python3-venv python3-pip python3-pyqt5 python3-pyqt5.qtsvg qttranslations5-l10n libnotify-bin "
                  "pulseaudio-utils alsa-utils espeak-ng pciutils usbutils iproute2")
     result = env.install(distro="debian-12", desktop="LXDE", installed=from_list)
     assert not any("apt-get" in line for line in dry_lines(result))
@@ -369,7 +371,8 @@ def test_gnome_newer_than_declared_warns(env):
     result = env.install(desktop="GNOME", extra={"FAKE_GNOME_VERSION": "50.0"})
     src = APPLETS / "gnome" / "systrail@systrail.local"
     assert any(line.startswith(f"cp -R {src} ") for line in dry_lines(result))
-    assert "newer than the versions declared" in result.stderr and "up to 49" in result.stderr
+    assert "✗ GNOME Shell 50 is not listed in shell-version (45 46 47 48 49)" in result.stdout
+    assert "disable-extension-version-validation" in result.stdout
 
 
 def test_gnome_legacy_extension_for_42(env):
@@ -1480,3 +1483,249 @@ def test_uninstall_without_manifest_removes_the_launcher(env):
     lines = dry_lines(result)
     assert f"rm -rf -- {env.home}/.local/bin/systrail-start" in lines
     assert f"rm -rf -- {env.home}/.local/share/systrail/launcher" in lines
+
+
+def test_kokoro_voice_follows_the_voice_language(env):
+    result = env.run(INSTALL, ["--dry-run", "--yes", "--non-interactive", "--kokoro",
+                               "--language", "en", "--voice-language", "fr"])
+    line = wizard_line(result)
+    assert "--kokoro-voice ff_siwis" in line and "--voice-language fr" in line
+    result = env.run(INSTALL, ["--dry-run", "--yes", "--non-interactive", "--kokoro",
+                               "--language", "ko"])
+    assert "--kokoro-voice " not in wizard_line(result)             # Kokoro has no Korean voice
+
+
+@pytest.mark.parametrize("distro, version, expected", [
+    ("ubuntu", "22.04", "qttranslations5-l10n"), ("ubuntu", "24.04", "qt6-translations-l10n"),
+    ("debian", "12", "qttranslations5-l10n"), ("linuxmint", "21", "qttranslations5-l10n"),
+    ("fedora", "41", "qt6-qttranslations"), ("rhel", "9", "qt5-qttranslations"),
+    ("gentoo", "", "dev-qt/qttranslations:5"),
+])
+def test_qt_translations_package(distro, version, expected):
+    assert expected in bash_lib(f'packages_for {distro} "{version}" gnome').stdout.split()
+
+
+# --- GNOME extension: install, verification, enabling ------------------------------------------------
+GS_STUB = """echo "gsettings $*" >> "{calls}"
+d="${{FAKE_GS_DIR:-/nonexistent}}"
+case "$1" in
+  get) if [ -f "$d/$3" ]; then cat "$d/$3"; else
+         case "$3" in disable-user-extensions) echo false ;; *) echo "@as []" ;; esac; fi ;;
+  set) printf '%s\\n' "$4" > "$d/$3" ;;
+esac
+"""
+UUID = "systrail@systrail.local"
+
+
+def gsettings(env: Env, **values: str) -> Path:
+    """Install a stateful gsettings stub (one file per org.gnome.shell key)."""
+    store = env.tmp / "gsettings"
+    store.mkdir(exist_ok=True)
+    for key, value in values.items():
+        (store / key.replace("_", "-")).write_text(value + "\n")
+    env._stub("gsettings", GS_STUB.format(calls=env.calls))
+    return store
+
+
+def gs_value(store: Path, key: str) -> str:
+    path = store / key
+    return path.read_text().strip() if path.exists() else ""
+
+
+def gnome_install(env: Env, version: str = "46.0", state: Optional[str] = None,
+                  session: str = "x11", option: str = "ask", answers: Optional[str] = None,
+                  store: Optional[Path] = None):
+    """Run install_gnome_applet for real against the fake home and stub commands only."""
+    store = store if store is not None else gsettings(env)
+    extra = {"FAKE_GNOME_VERSION": version, "FAKE_GS_DIR": str(store),
+             "SYSTRAIL_GNOME_VERIFY_TIMEOUT": "0"}
+    if state is not None:
+        extra["FAKE_GNOME_EXT_STATE"] = state
+    if answers is not None:
+        extra["SYSTRAIL_FORCE_PROMPTS"] = "1"
+    manifest = env.home / "manifest"
+    manifest.touch()
+    script = (f"source '{INSTALL}'; DRY_RUN=0; MANIFEST='{manifest}'; "
+              f"DATADIR='{env.home}/.local/share'; APPLETS_DIR='{APPLETS}'; SESSION={session}; "
+              f"DESKTOP=gnome; GNOME_EXT_OPT={option}; install_gnome_applet; "
+              'echo "RESULT enabled=$GNOME_EXT_ENABLED active=$GNOME_EXT_ACTIVE"')
+    result = subprocess.run([BASH, "-c", script], env=env.environ(extra=extra),
+                            input=answers or "", capture_output=True, text=True, timeout=60)
+    return result, manifest.read_text().splitlines()
+
+
+def ext_dir(env: Env) -> Path:
+    return env.home / ".local/share/gnome-shell/extensions" / UUID
+
+
+def test_gnome_42_installs_and_verifies_the_legacy_copy(env):
+    result, manifest = gnome_install(env, version="42.9")
+    assert result.returncode == 0, result.stderr
+    meta = json.loads((ext_dir(env) / "metadata.json").read_text())
+    assert "42" in meta["shell-version"] and (ext_dir(env) / "extension.js").is_file()
+    for line in ("✓ metadata.json is valid", f"✓ uuid {UUID}", "✓ extension.js present",
+                 "✓ GNOME Shell 42 is listed in shell-version"):
+        assert line in result.stdout
+    assert f"gnome-ext:{UUID}" in manifest and f"dir:{ext_dir(env)}" in manifest
+
+
+def test_gnome_46_installs_the_modern_copy(env):
+    result, _ = gnome_install(env, version="46.0")
+    assert "45" in json.loads((ext_dir(env) / "metadata.json").read_text())["shell-version"]
+    assert "✓ GNOME Shell 46 is listed in shell-version" in result.stdout
+
+
+def test_gnome_unknown_version_installs_modern_with_warning(env):
+    result, _ = gnome_install(env, version="(development build)")
+    assert "cannot read the GNOME Shell version" in result.stderr
+    assert "45" in json.loads((ext_dir(env) / "metadata.json").read_text())["shell-version"]
+    assert "unknown GNOME Shell version" in result.stderr
+
+
+def test_gnome_version_mismatch_warns_but_never_changes_validation(env):
+    result, _ = gnome_install(env, version="50.1")
+    assert "✗ GNOME Shell 50 is not listed in shell-version" in result.stdout
+    assert "disable-extension-version-validation" in result.stdout
+    assert not any("disable-extension-version-validation" in c for c in env.recorded())
+
+
+def test_fresh_copy_is_enabled_through_gsettings(env):
+    store = gsettings(env, enabled_extensions="['other@x']",
+                      disabled_extensions=f"['{UUID}', 'b@x']")
+    result, manifest = gnome_install(env, store=store)       # shell does not know it yet
+    assert gs_value(store, "enabled-extensions") == f"['other@x', '{UUID}']"
+    assert gs_value(store, "disabled-extensions") == "['b@x']"
+    assert f"gnome-gsettings-enabled:{UUID}" in manifest
+    assert f"gnome-gsettings-disabled:{UUID}" in manifest
+    assert "✓ SysTrail GNOME extension enabled" in result.stdout
+    assert "loaded when GNOME Shell reloads" in result.stdout
+    assert "RESULT enabled=1 active=0" in result.stdout
+
+
+def test_known_disabled_extension_uses_gnome_extensions(env):
+    store = gsettings(env)
+    result, manifest = gnome_install(env, state="DISABLED", store=store)
+    assert f"gnome-extensions enable {UUID}" in env.recorded()
+    assert not any(c.startswith("gsettings set org.gnome.shell enabled") for c in env.recorded())
+    assert not any(line.startswith("gnome-gsettings-enabled") for line in manifest)
+
+
+def test_already_active_extension_changes_nothing(env):
+    store = gsettings(env, enabled_extensions=f"['{UUID}']")
+    result, manifest = gnome_install(env, state="ACTIVE", store=store)
+    assert f"gnome-extensions enable {UUID}" not in env.recorded()
+    assert not any(c.startswith("gsettings set") for c in env.recorded())
+    assert f"✓ SysTrail GNOME extension: ACTIVE" in result.stdout
+    assert "only used as a fallback" in result.stdout
+    assert "RESULT enabled=1 active=1" in result.stdout
+
+
+@pytest.mark.parametrize("answer, allowed", [("y\n", True), ("n\n", False)])
+def test_disabled_user_extensions_is_asked(env, answer, allowed):
+    store = gsettings(env, disable_user_extensions="true")
+    result, manifest = gnome_install(env, store=store, option="yes", answers=answer)
+    assert "disable-user-extensions" in result.stdout
+    assert gs_value(store, "disable-user-extensions") == ("false" if allowed else "true")
+    assert ("gnome-gsettings-user-extensions:true" in manifest) is allowed
+    assert ("RESULT enabled=1" in result.stdout) is allowed
+
+
+def test_error_state_prints_the_journal_hint(env):
+    result, _ = gnome_install(env, state="ERROR")
+    assert "✗ SysTrail GNOME extension: ERROR" in result.stdout
+    assert "journalctl --user -b -g systrail" in result.stdout
+    assert "journalctl /usr/bin/gnome-shell -b" in result.stdout
+    assert "tray icons stay visible" in result.stdout
+    assert "RESULT enabled=1 active=0" in result.stdout
+
+
+def test_wayland_fresh_copy_is_pending_login_not_failure(env):
+    result, _ = gnome_install(env, session="wayland")
+    assert "✓ SysTrail GNOME extension: enabled, active after the next login (Wayland)" in result.stdout
+    assert result.returncode == 0 and "✗" not in result.stdout
+
+
+def test_gnome_extension_no_leaves_it_disabled(env):
+    store = gsettings(env)
+    result, manifest = gnome_install(env, option="no", store=store)
+    assert "not enabled" in result.stdout and "RESULT enabled=0" in result.stdout
+    assert not any(c.startswith(("gsettings set", f"gnome-extensions enable {UUID}"))
+                   for c in env.recorded())
+    assert (ext_dir(env) / "metadata.json").exists()          # installed, just not enabled
+
+
+def test_interactive_question_default_yes(env):
+    store = gsettings(env)
+    result, _ = gnome_install(env, answers="\n", store=store)
+    assert "Enable the SysTrail GNOME extension (live curves in the top bar)? [Y/n]" in result.stdout
+    assert UUID in gs_value(store, "enabled-extensions")
+
+
+def test_incomplete_extension_falls_back_to_tray_icons(env, tmp_path):
+    broken = tmp_path / "applets" / "gnome" / UUID
+    broken.mkdir(parents=True)
+    (broken / "metadata.json").write_text('{"uuid": "other@x", "shell-version": ["46"]}')
+    store = gsettings(env)
+    manifest = env.home / "manifest"
+    manifest.touch()
+    script = (f"source '{INSTALL}'; DRY_RUN=0; MANIFEST='{manifest}'; "
+              f"DATADIR='{env.home}/.local/share'; APPLETS_DIR='{tmp_path}/applets'; SESSION=x11; "
+              "install_gnome_applet; echo \"RESULT enabled=$GNOME_EXT_ENABLED\"")
+    result = subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=60,
+                            env=env.environ(extra={"FAKE_GS_DIR": str(store)}))
+    assert "✗ uuid mismatch" in result.stdout and "✗ extension.js is missing" in result.stdout
+    assert "tray icons are used instead" in result.stderr and "RESULT enabled=0" in result.stdout
+
+
+def test_dry_run_passes_the_answer_to_the_launcher(env):
+    result = env.install("--gnome-extension=no", "--start", desktop="GNOME",
+                         extra={"DISPLAY": ":0"})
+    assert "not enabled" in result.stdout
+    assert f"gnome-extensions enable {UUID}" not in dry_lines(result)
+    result = env.install("--gnome-extension", "maybe")
+    assert result.returncode != 0 and "--gnome-extension" in result.stderr
+
+
+def test_kde_plasmoid_is_verified(env):
+    env._stub("kpackagetool6", f'echo "kpackagetool6 $*" >> "{env.calls}"\n'
+                               'case "$*" in *--list*) echo "org.systrail.monitor" ;; '
+                               '*--show*) exit 1 ;; esac\n')
+    manifest = env.home / "manifest"
+    manifest.touch()
+    script = (f"source '{INSTALL}'; DRY_RUN=0; MANIFEST='{manifest}'; APPLETS_DIR='{APPLETS}'; "
+              "install_kde_applet; printf '%s\\n' \"${NOTES[@]}\"")
+    result = subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=60,
+                            env=env.environ(desktop="KDE", extra={"FAKE_PLASMA": "6"}))
+    assert "✓ Plasma widget org.systrail.monitor installed" in result.stdout
+    assert "Add Widgets" in result.stdout
+
+
+def test_uninstall_restores_gnome_settings(env):
+    store = gsettings(env, enabled_extensions="['a@x']", disabled_extensions=f"['{UUID}']",
+                      disable_user_extensions="true")
+    _, manifest = gnome_install(env, option="yes", store=store, answers="y\n")
+    assert gs_value(store, "enabled-extensions") == f"['a@x', '{UUID}']"
+    assert gs_value(store, "disable-user-extensions") == "false"
+    path = env.home / ".local/share/systrail/install-manifest"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# SysTrail install manifest v1\n# mode: user prefix=" + str(env.home / ".local")
+                    + "\n" + "\n".join(manifest) + "\n")
+    result = env.run(UNINSTALL, ["--yes", "--keep-config", "--keep-packages"],
+                     extra={"FAKE_GS_DIR": str(store)})
+    assert result.returncode == 0, result.stderr
+    assert gs_value(store, "enabled-extensions") == "['a@x']"
+    assert gs_value(store, "disabled-extensions") == f"['{UUID}']"
+    assert gs_value(store, "disable-user-extensions") == "true"
+    assert not ext_dir(env).exists()
+
+
+def test_uninstall_dry_run_plans_the_gsettings_restore(env):
+    path = env.home / ".local/share/systrail/install-manifest"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"# SysTrail install manifest v1\ngnome-ext:{UUID}\n"
+                    f"gnome-gsettings-enabled:{UUID}\ngnome-gsettings-user-extensions:true\n")
+    result = env.run(UNINSTALL, ["--dry-run", "--yes"])
+    lines = dry_lines(result)
+    assert f"gsettings: remove {UUID} in org.gnome.shell enabled-extensions" in lines
+    assert "gsettings set org.gnome.shell disable-user-extensions true" in lines
+    assert not any(c.startswith("gsettings") for c in env.recorded())

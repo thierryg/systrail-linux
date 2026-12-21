@@ -41,9 +41,11 @@ from systrail.core.history import History
 from systrail.errors import SysTrailError
 from systrail.i18n import set_language, tr, translator
 from systrail.ui.alertstate import AlertTracker
+from systrail.ui.appletwatch import NativeAppletWatcher
 from systrail.ui.bridge import QtBridge
 from systrail.ui.configwatch import ConfigWatcher
 from systrail.ui.qt import QtCore, QtGui, QtWidgets, Signal, binding_info, exec_
+from systrail.ui.qt_i18n import install_qt_translator
 from systrail.ui.services import AlertPipeline, Services
 from systrail.ui.statefile import StateFileWriter
 from systrail.ui.tray import MenuActions, TrayController
@@ -236,6 +238,7 @@ class SysTrailApp(QtCore.QObject):
         self._applied = self.config.to_dict()          # last configuration applied (reloads)
         self.language_override = language or None
         self.language = set_language(self.language_override or self.config.language)
+        install_qt_translator(self.qapp, self.language)
         self.bus = EventBus()
         self.history = History(self.config.history_size)
         collectors, self.unavailable = self.services.build_collectors()
@@ -262,6 +265,10 @@ class SysTrailApp(QtCore.QObject):
         self.tray = TrayController(self.config, self.history, actions, icon_factory=icon_factory,
                                    alerts=self.alert_messages, parent=self)
         self.notifier.tray = self.tray
+        # Native panel applet heartbeat (applet.json next to state.json): hide duplicates.
+        self.applet_watcher = NativeAppletWatcher(
+            self.tray, lambda: self.config, self.state_writer.path.with_name("applet.json"),
+            parent=self)
         self.log_follower: Any = None
         self.bridge.samples.connect(self.tray.refresh)
         self.bridge.samples.connect(self.windows.refresh)
@@ -288,6 +295,7 @@ class SysTrailApp(QtCore.QObject):
     # -- lifecycle -----------------------------------------------------------------------------
     def start(self) -> None:
         self.engine.start()
+        self.applet_watcher.start()
         if not QtWidgets.QSystemTrayIcon.isSystemTrayAvailable():
             self._waited = 0
             self._tray_timer = QtCore.QTimer(self)
@@ -329,6 +337,7 @@ class SysTrailApp(QtCore.QObject):
         for thread in list(self._alert_tests):
             thread.join(2.0)                          # let a test beep/voice finish
         self.bridge.close()
+        self.applet_watcher.stop()
         self.tray.close()
         self.windows.close_all()
         self.state_writer.remove()
@@ -337,7 +346,8 @@ class SysTrailApp(QtCore.QObject):
     def _write_state(self, samples: Any) -> None:
         config = self.config                              # atomic reference read
         if config.state_file:
-            self.state_writer.write(config, samples, self.tracker.active(), self.language)
+            self.state_writer.write(config, samples, self.tracker.active(), self.language,
+                                    history=self.history)
 
     # -- configuration -------------------------------------------------------------------------
     def apply_config(self, config: AppConfig) -> None:
@@ -358,7 +368,9 @@ class SysTrailApp(QtCore.QObject):
             self.state_writer.remove()
         if config.language != old.language and not self.language_override:
             self.language = set_language(config.language)
+            install_qt_translator(self.qapp, self.language)
         self.tray.update_config(config)
+        self.applet_watcher.check()
         self.windows.apply_config(config)
         if config.logs != old.logs and self.log_follower is not None:
             self.restart_logs()
