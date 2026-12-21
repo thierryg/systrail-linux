@@ -262,9 +262,9 @@ remove_files() {
     mapfile -t dirs < <(entries dir)
     mapfile -t venvs < <(entries venv)
     if [[ "${HAVE_MANIFEST}" == 0 ]]; then
-        files=("${BINDIR}/systrail" "${BINDIR}/systrail-genmon" "${DATADIR}/applications/systrail.desktop"
+        files=("${BINDIR}/systrail" "${BINDIR}/systrail-start" "${BINDIR}/systrail-genmon" "${DATADIR}/applications/systrail.desktop"
                "${DATADIR}/icons/hicolor/scalable/apps/systrail.svg" "${DATADIR}/man/man1/systrail.1")
-        dirs=("${VOICES_DIR}" "${STATE_DIR}")
+        dirs=("${APPDIR}/launcher" "${VOICES_DIR}" "${STATE_DIR}")
         venvs=("${VENV_DIR}")
     fi
     for path in "${files[@]}" "${dirs[@]}" "${venvs[@]}"; do
@@ -357,8 +357,7 @@ remove_packages() {
     for manager in "${!by_manager[@]}"; do
         note "${manager}: ${by_manager[${manager}]}"
     done
-    note "$(t "These packages were installed by the SysTrail installer (packages that were already")"
-    note "$(t "present are never listed). Other software may have started to depend on them.")"
+    note "$(t "These packages were installed by the SysTrail installer (packages that were already present are never listed). Other software may have started to depend on them.")"
     local remove=0
     case "${REMOVE_PACKAGES}" in
         yes) remove=1 ;;

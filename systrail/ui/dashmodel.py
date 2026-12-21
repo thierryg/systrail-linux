@@ -132,6 +132,53 @@ class DashboardModel:
         return self.config
 
 
+#: Minimum width of one grid column, in pixels: below it the dashboard drops columns.
+MIN_COLUMN_WIDTH = 300
+
+
+def effective_columns(configured: int, width: int, min_column_width: int = MIN_COLUMN_WIDTH,
+                      spacing: int = 8, margins: int = 20) -> int:
+    """Columns actually used for a viewport ``width`` (responsive grid).
+
+    ``configured`` (dashboard.columns) is the maximum, reached on wide screens; on narrower
+    windows columns are dropped so that no column is thinner than ``min_column_width``, down to
+    a single column (phone-like layout where every panel takes the full width).
+    """
+    configured = max(1, configured)
+    usable = max(0, width - margins)
+    fit = (usable + spacing) // (min_column_width + spacing)
+    return max(1, min(configured, int(fit)))
+
+
+def responsive_layout(panels: Sequence[PanelConfig], configured: int,
+                      effective: int) -> List[tuple]:
+    """Flow layout for ``effective`` columns, scaling each panel width proportionally.
+
+    A panel spanning 2 of 4 configured columns spans 1 of 2 effective columns, and every panel
+    becomes full width when a single column remains; relative proportions are kept otherwise.
+    """
+    configured = max(1, configured)
+    effective = max(1, min(effective, configured))
+    if effective == configured:
+        return layout_grid(panels, configured)
+    scaled = []
+    for panel in panels:
+        span = max(1, min(effective, round(min(panel.width, configured) * effective / configured)))
+        scaled.append((panel, span))
+    result = []
+    row = col = 0
+    for panel, span in scaled:
+        if col + span > effective:
+            row += 1
+            col = 0
+        result.append((panel, row, col, span))
+        col += span
+        if col >= effective:
+            row += 1
+            col = 0
+    return result
+
+
 def layout_grid(panels: Sequence[PanelConfig], columns: int) -> List[tuple]:
     """Flow layout of panels into a grid: ``[(panel, row, column, span), ...]``.
 

@@ -47,6 +47,7 @@ class MenuActions:
     open_inventory: Callable[[], None] = _noop
     open_logs: Callable[[], None] = _noop
     open_settings: Callable[[], None] = _noop
+    open_curves: Callable[..., None] = _noop        # optional anchor: tray icon geometry
     toggle_indicator: Callable[[str, bool], None] = _noop
     toggle_pause: Callable[[], None] = _noop
     about: Callable[[], None] = _noop
@@ -67,6 +68,7 @@ class TrayMenuBuilder:
         menu.clear()
         a = self.actions
         self._add(menu, tr("Dashboard"), a.open_dashboard, "dashboard").setFont(self._bold(menu))
+        self._add(menu, tr("Metric curves"), a.open_curves, "curves")
         self._add(menu, tr("System inventory"), a.open_inventory, "inventory")
         self._add(menu, tr("Kernel and system logs"), a.open_logs, "logs")
         menu.addSeparator()
@@ -270,10 +272,21 @@ class TrayController(QtCore.QObject):
 
     def _activated(self, reason: Any) -> None:
         trigger = QtWidgets.QSystemTrayIcon.ActivationReason
-        if reason in (trigger.Trigger, trigger.DoubleClick):
+        if reason == trigger.Trigger and self.config.tray.click_action == "curves":
+            self.actions.open_curves(self._sender_geometry())
+        elif reason in (trigger.Trigger, trigger.DoubleClick):
             self.actions.open_dashboard()
         elif reason == trigger.MiddleClick:
             self.actions.open_settings()
+
+    def _sender_geometry(self) -> Optional["QtCore.QRect"]:
+        """Geometry of the clicked tray icon when the tray host reports one (XEmbed)."""
+        icon = self.sender()
+        try:
+            rect = icon.geometry() if icon is not None else None
+        except (AttributeError, RuntimeError):
+            return None
+        return rect if rect is not None and rect.isValid() and not rect.isEmpty() else None
 
     # -- rendering -----------------------------------------------------------------------------
     def model_for(self, indicator: IndicatorConfig, now: float,

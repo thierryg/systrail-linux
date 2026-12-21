@@ -386,6 +386,29 @@ class TrayPage(SettingsPage):
         self.blink = QtWidgets.QCheckBox(tr("Blink when in alert"))
         iform.addRow("", self.blink)
         right.addWidget(icons)
+
+        # Optional "metric curves" popup (one sparkline per metric, opened from the tray).
+        curves = QtWidgets.QGroupBox(tr("Metric curves in the tray"))
+        cform = QtWidgets.QFormLayout(curves)
+        self.curves_on_click = QtWidgets.QCheckBox(
+            tr("Left click shows the metric curves (instead of the dashboard)"))
+        cform.addRow("", self.curves_on_click)
+        self.curves_window = _spin(30, 3600, 0, " s", 30)
+        cform.addRow(tr("Curves time window"), self.curves_window)
+        self.curves_metrics = QtWidgets.QListWidget()
+        self.curves_metrics.setMaximumHeight(150)
+        self.curves_metrics.setToolTip(tr("Nothing checked: every collected metric is shown."))
+        for spec in (catalog.get_spec(k) for k in catalog.keys()):
+            item = QtWidgets.QListWidgetItem(f"{tr(spec.label)}  [{spec.key}]")
+            item.setData(Qt.ItemDataRole.UserRole, spec.key)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Unchecked)
+            self.curves_metrics.addItem(item)
+        cform.addRow(tr("Curves metrics"), self.curves_metrics)
+        hint = QtWidgets.QLabel(tr("Also available from the tray menu: \"Metric curves\"."))
+        hint.setWordWrap(True)
+        cform.addRow("", hint)
+        right.addWidget(curves)
         right.addStretch(1)
         layout.addLayout(right, 2)
         for signal in (self.enabled.toggled, self.label.textEdited,
@@ -478,6 +501,13 @@ class TrayPage(SettingsPage):
         self.window.setValue(config.tray.window_s)
         self.show_threshold.setChecked(config.tray.show_threshold)
         self.blink.setChecked(config.tray.blink_on_alert)
+        self.curves_on_click.setChecked(config.tray.click_action == "curves")
+        self.curves_window.setValue(config.tray.curves_window_s)
+        selected = set(config.tray.curves_metrics)
+        for i in range(self.curves_metrics.count()):
+            item = self.curves_metrics.item(i)
+            checked = item.data(Qt.ItemDataRole.UserRole) in selected
+            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
         self._refresh_list(0)
 
     def store(self, config: AppConfig) -> None:
@@ -487,6 +517,12 @@ class TrayPage(SettingsPage):
         config.tray.window_s = int(self.window.value())
         config.tray.show_threshold = self.show_threshold.isChecked()
         config.tray.blink_on_alert = self.blink.isChecked()
+        config.tray.click_action = "curves" if self.curves_on_click.isChecked() else "dashboard"
+        config.tray.curves_window_s = int(self.curves_window.value())
+        config.tray.curves_metrics = [
+            self.curves_metrics.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(self.curves_metrics.count())
+            if self.curves_metrics.item(i).checkState() == Qt.CheckState.Checked]
 
 
 # --- Alerts -----------------------------------------------------------------------------------
@@ -536,6 +572,12 @@ class AlertsPage(SettingsPage):
         form.addRow("", self.voice_enabled)
         self.engine = QtWidgets.QComboBox()
         form.addRow(tr("Engine"), self.engine)
+        self.voice_language = QtWidgets.QComboBox()
+        self.voice_language.addItem(tr("Same as interface"), "auto")
+        for code, native in LANGUAGES.items():
+            self.voice_language.addItem(native, code)
+        self.voice_language.setToolTip(tr("Language spoken by the voice alerts"))
+        form.addRow(tr("Voice language"), self.voice_language)
         self.piper_model = self._path_row(form, tr("Piper voice model"), "*.onnx")
         self.kokoro_model = self._path_row(form, tr("Kokoro model"), "*.onnx")
         self.kokoro_voices = self._path_row(form, tr("Kokoro voices"), "*.bin *.npz *.json")
@@ -603,6 +645,7 @@ class AlertsPage(SettingsPage):
         self.repeat.setValue(b.repeat)
         self.voice_enabled.setChecked(v.enabled)
         _select(self.engine, v.engine)
+        _select(self.voice_language, v.language)
         self.piper_model.setText(v.piper_model)
         self.kokoro_model.setText(v.kokoro_model)
         self.kokoro_voices.setText(v.kokoro_voices)
@@ -622,6 +665,7 @@ class AlertsPage(SettingsPage):
         b.repeat = int(self.repeat.value())
         v.enabled = self.voice_enabled.isChecked()
         v.engine = self.engine.currentData()
+        v.language = self.voice_language.currentData()
         v.piper_model = self.piper_model.text().strip()
         v.kokoro_model = self.kokoro_model.text().strip()
         v.kokoro_voices = self.kokoro_voices.text().strip()

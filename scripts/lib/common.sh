@@ -51,7 +51,27 @@ success() { printf '%s OK%s %s\n' "${C_GREEN}${C_BOLD}" "${C_RESET}" "$*"; }
 warn()    { printf '%sWARN%s %s\n' "${C_YELLOW}${C_BOLD}" "${C_RESET}" "$*" >&2; }
 error()   { printf '%sERROR%s %s\n' "${C_RED}${C_BOLD}" "${C_RESET}" "$*" >&2; }
 debug()   { if [[ "${VERBOSE}" == 1 ]]; then printf '%s  .. %s%s\n' "${C_DIM}" "$*" "${C_RESET}"; fi; }
-note()    { printf '     %s\n' "$*"; }
+# note TEXT - indented explanatory text, word-wrapped at 92 columns (characters, not bytes,
+# so translated text wraps correctly; text without spaces, e.g. Japanese, is not split).
+note() {
+    local text="$*" line="" word
+    local -a words
+    if ((${#text} <= 87)); then
+        printf '     %s\n' "${text}"
+        return
+    fi
+    read -r -a words <<<"${text}"
+    for word in "${words[@]}"; do
+        # A long word (a path) stays on a short line instead of leaving a lone label behind.
+        if [[ -n "${line}" ]] && ((${#line} + 1 + ${#word} > 87 && ${#line} >= 30)); then
+            printf '     %s\n' "${line}"
+            line="${word}"
+        else
+            line="${line:+${line} }${word}"
+        fi
+    done
+    [[ -z "${line}" ]] || printf '     %s\n' "${line}"
+}
 
 # die MESSAGE [EXIT_CODE] - print an error and exit (default status 1).
 die() {

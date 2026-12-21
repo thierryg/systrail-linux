@@ -83,3 +83,18 @@ def test_broken_translation_falls_back_to_english(tmp_path, monkeypatch):
     monkeypatch.setattr(messages, "tr", custom.tr)
     assert build_message("cpu.usage", AlertState.RESOLVED, 10, 90) == \
         "CPU usage is back to normal (10 %)"
+
+
+def test_messages_in_an_explicit_language_leave_the_interface_unchanged():
+    text = build_message("cpu.temperature", AlertState.FIRING, 95, 90, language="fr")
+    assert text.startswith("Température CPU") and "95" in text
+    assert translator().language == "en"
+    assert build_message("cpu.temperature", AlertState.FIRING, 95, 90).startswith("CPU temperature")
+    assert metric_label("cpu.temperature", "de") != "CPU temperature"
+    assert build_message("cpu.usage", AlertState.RESOLVED, 40, 90, language="en") == \
+        "CPU usage is back to normal (40 %)"
+
+
+def test_unknown_language_yields_english():
+    assert build_message("cpu.usage", AlertState.FIRING, 95, 90, language="xx") == \
+        "CPU usage is 95 % (threshold 90 %)"

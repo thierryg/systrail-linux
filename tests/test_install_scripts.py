@@ -33,7 +33,7 @@ MUTATING = ["sudo", "pip", "pip3", "curl", "wget", "apt-get", "apt", "dnf", "yum
             "gnome-extensions", "gsettings", "kpackagetool5", "kpackagetool6", "systemctl",
             "udevadm", "groupadd", "groupdel", "usermod", "gpasswd", "modprobe", "pkill",
             "setsid", "nohup", "update-desktop-database", "gtk-update-icon-cache",
-            "subscription-manager"]
+            "subscription-manager", "sg", "gdbus"]
 
 BASH = shutil.which("bash")
 pytestmark = pytest.mark.skipif(BASH is None, reason="bash is required")
@@ -54,6 +54,20 @@ class Env:
         for name in MUTATING:
             self._stub(name, f'echo "{name} $*" >> "{self.calls}"\nexit 0\n')
         self._stub("gnome-shell", 'echo "GNOME Shell ${FAKE_GNOME_VERSION:-46.0}"\n')
+        # id -nG: groups of the session (FAKE_GROUPS) and, with a user name, of the group
+        # database (FAKE_DB_GROUPS), so that the real machine's groups never leak in.
+        self._stub("id", 'if [ "$1" = "-nG" ]; then\n'
+                         '  if [ -n "$2" ]; then echo "${FAKE_DB_GROUPS:-users}"; '
+                         'else echo "${FAKE_GROUPS:-users}"; fi\n'
+                         'else exec /usr/bin/id "$@"; fi\n')
+        # gnome-extensions: records the call; "info" reports FAKE_GNOME_EXT_STATE when set
+        # (else fails like an extension unknown to the running shell).
+        self._stub("gnome-extensions",
+                   f'echo "gnome-extensions $*" >> "{self.calls}"\n'
+                   'if [ "$1" = info ]; then\n'
+                   '  [ -n "${FAKE_GNOME_EXT_STATE:-}" ] || exit 2\n'
+                   '  echo "  State: $FAKE_GNOME_EXT_STATE"\n'
+                   'fi\nexit 0\n')
 
     def _stub(self, name: str, body: str) -> None:
         path = self.bin / name
@@ -83,6 +97,14 @@ class Env:
         return subprocess.run([BASH, str(script), *args], env=self.environ(**kw),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               timeout=60)
+
+    def interactive(self, args: Sequence[str], answers: str = "", script: Path = INSTALL,
+                    **kw) -> subprocess.CompletedProcess:
+        """Run with prompts enabled (SYSTRAIL_FORCE_PROMPTS=1), ``answers`` on stdin."""
+        extra = dict(kw.pop("extra", None) or {})
+        extra.setdefault("SYSTRAIL_FORCE_PROMPTS", "1")
+        return subprocess.run([BASH, str(script), *args], env=self.environ(extra=extra, **kw),
+                              input=answers, capture_output=True, text=True, timeout=60)
 
     def install(self, *args: str, **kw) -> subprocess.CompletedProcess:
         base = ["--dry-run", "--yes", "--non-interactive", "--no-voices"]
@@ -571,7 +593,10 @@ def test_kokoro_default_is_no(env):
 def test_language_without_piper_voice(env):
     result = env.run(INSTALL, ["--dry-run", "--yes", "--non-interactive", "--piper",
                                "--language", "ko"])
-    assert "Piper has no voice for 'ko'" in result.stderr
+    # Messages are in Korean here (--language ko): check the translated warning.
+    ko = Translator(LOCALES_DIR, "ko").tr("Piper has no voice for '{lang}'; alerts will use Kokoro or espeak-ng",
+                                         lang="ko")
+    assert ko in result.stderr
     assert result.returncode == 0
 
 
@@ -591,7 +616,7 @@ def test_rapl_access_explicit(env):
     assert "manifest += group:systrail" in lines
     assert any(line.startswith("manifest += usergroup:") and line.endswith(":systrail") for line in lines)
     assert "manifest += udev:/etc/udev/rules.d/70-systrail-rapl.rules" in lines
-    assert "side channel" in result.stdout
+    assert "side channel" in " ".join(result.stdout.split())         # wrapped note
     assert "next login" in result.stdout
     assert_nothing_done(env, result)
 
@@ -787,7 +812,7 @@ def test_autostart_template_keys():
     text = (ROOT / "packaging" / "systrail-autostart.desktop.in").read_text()
     assert "X-GNOME-Autostart-enabled=true" in text
     assert "OnlyShowIn" not in text and "NotShowIn" not in text
-    assert "Exec=@BINDIR@/systrail run" in text
+    assert "@BINDIR@/systrail-start --quiet" in text and "exec @BINDIR@/systrail run" in text
 
 
 # --- uninstaller ------------------------------------------------------------------------------------
@@ -950,3 +975,508 @@ def test_installer_and_uninstaller_agree_on_manifest_path(env):
     write_manifest(env)
     uninstall = env.run(UNINSTALL, ["--dry-run", "--yes"])
     assert f"using the install manifest {manifest_path}" in uninstall.stdout
+
+
+# --- language step ------------------------------------------------------------------------------------
+from systrail.i18n import LANGUAGES, LOCALES_DIR, Translator  # noqa: E402
+
+#: Flags that remove every question but the language ones (and Piper/Kokoro, answered by EOF).
+QUIET_STEPS = ["--dry-run", "--no-packages", "--no-rapl-access", "--no-drivetemp", "--no-applet",
+               "--no-autostart", "--no-start"]
+
+
+def fr(message: str, **params: str) -> str:
+    return Translator(LOCALES_DIR, "fr").tr(message, **params)
+
+
+def wizard_line(result: subprocess.CompletedProcess) -> str:
+    lines = [line for line in dry_lines(result) if "-m systrail.wizard" in line]
+    assert lines, result.stdout + result.stderr
+    return lines[0]
+
+
+def test_language_option_skips_the_question(env):
+    result = env.interactive(QUIET_STEPS + ["--language", "de"], "\n\n")
+    assert result.returncode == 0, result.stderr
+    assert "Deutsch (de)" in result.stdout
+    assert " 1. English (en)" not in result.stdout.split("---", 3)[2]   # no menu before platform
+    assert "--language de" in wizard_line(result)
+
+
+@pytest.mark.parametrize("answer, code", [("2", "fr"), ("fr", "fr"), ("ZH-hant", "zh-Hant"),
+                                          ("11", "ko"), (" 9 ", "ja")])
+def test_language_chosen_by_number_or_code(env, answer, code):
+    result = env.interactive(QUIET_STEPS, f"{answer}\n")
+    assert result.returncode == 0, result.stderr
+    assert " 1. English (en)" in result.stdout and "11. 한국어 (ko)" in result.stdout
+    assert f"{LANGUAGES[code]} ({code})" in result.stdout
+    assert f"--language {code} " in wizard_line(result) + " "
+
+
+def test_language_invalid_answers_are_asked_again(env):
+    result = env.interactive(QUIET_STEPS, "42\nklingon\nnl\n")
+    assert "Unknown choice: 42" in result.stdout and "Unknown choice: klingon" in result.stdout
+    assert "--language nl" in wizard_line(result)
+
+
+def test_language_endless_invalid_answers_keep_the_default(env):
+    result = env.interactive(QUIET_STEPS, "zz\n" * 12)
+    assert result.returncode == 0
+    assert "Too many invalid answers" in result.stderr
+    assert "--language en" in wizard_line(result)
+
+
+def test_language_default_detected_from_locale(env):
+    result = env.interactive(QUIET_STEPS, "\n", extra={"LANG": "fr_FR.UTF-8"})
+    assert "[Français]" in result.stdout
+    assert "--language fr" in wizard_line(result)
+
+
+def test_language_detected_non_interactive_is_not_forced(env):
+    result = env.install(extra={"LANG": "pt_BR.UTF-8"})
+    assert result.returncode == 0, result.stderr
+    assert "Português (pt)" in result.stdout
+    assert " 1. English (en)" not in result.stdout                   # nothing asked
+    line = wizard_line(result)
+    assert "--language" not in line.replace("--voice-language", "")   # config keeps "auto"
+    assert "--voice-language auto" in line
+
+
+@pytest.mark.parametrize("option", ["--language", "--voice-language"])
+def test_invalid_language_options_exit_2(env, option):
+    result = env.install(option, "xx")
+    assert result.returncode == 2
+    assert "xx" in result.stderr
+
+
+def test_language_is_the_first_question(env):
+    # Not a dry run: "Continue with the installation?" is asked, answered "n": nothing done.
+    result = env.interactive(["--no-packages"], "2\nn\n")
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert out.index("Default language") < out.index(fr("Platform")) < \
+        out.index(fr("Continue with the installation?"))
+    assert fr("nothing changed") in out
+    assert env.recorded() == [] and env.home_files() == []
+
+
+# --- spoken alerts language ------------------------------------------------------------------------
+PIPER = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+
+
+def test_voice_language_confirmed_downloads_its_piper_voice(env):
+    result = env.interactive(QUIET_STEPS, "2\n\n")          # French, confirm, Piper = default yes
+    assert "Piper voice fr_FR-siwis-medium" in result.stdout or "fr_FR-siwis-medium" in result.stdout
+    assert any(line.startswith(f"download {PIPER}fr/fr_FR/siwis/medium/") for line in dry_lines(result))
+    assert "--voice-language auto" in wizard_line(result)     # follows the interface
+    assert env.recorded() == []
+
+
+def test_voice_language_refused_then_japanese(env):
+    result = env.interactive(QUIET_STEPS, "2\nn\n9\ny\n")
+    out = result.stdout
+    assert "Kokoro" in out and "jf_alpha" in out and "espeak-ng" in out
+    assert not any(line.startswith(f"download {PIPER}") for line in dry_lines(result))
+    assert not any("pip install piper-tts" in line for line in dry_lines(result))
+    line = wizard_line(result)
+    assert "--language fr" in line and "--voice-language ja" in line
+    assert "日本語 (ja)" in out.split(fr("Done"))[-1]           # final summary
+
+
+def test_voice_language_refused_then_language_without_any_neural_voice(env):
+    result = env.interactive(QUIET_STEPS, "1\nn\nko\n\n")
+    assert "한국어 (ko)" in result.stdout and "espeak-ng (no Piper or Kokoro voice" in result.stdout
+    assert "--voice-language ko" in wizard_line(result)
+
+
+def test_voice_language_option_skips_the_question(env):
+    result = env.run(INSTALL, ["--dry-run", "--yes", "--non-interactive", "--language", "fr",
+                               "--voice-language", "de"])
+    assert result.returncode == 0, result.stderr
+    assert any("de_DE-thorsten-medium.onnx" in line for line in dry_lines(result))
+    assert not any("fr_FR-siwis" in line for line in dry_lines(result))
+    assert "--voice-language de" in wizard_line(result)
+
+
+def test_voice_language_option_equal_to_interface_is_kept_explicit(env):
+    result = env.install("--language", "es", "--voice-language", "es")
+    assert "--voice-language es" in wizard_line(result)
+
+
+def test_voice_language_non_interactive_defaults_to_interface(env):
+    result = env.run(INSTALL, ["--dry-run", "--yes", "--non-interactive", "--language", "ru"])
+    assert any("ru_RU-irina-medium.onnx" in line for line in dry_lines(result))
+    assert "--voice-language auto" in wizard_line(result)
+
+
+def test_voice_language_confirmed_even_without_voices(env):
+    result = env.interactive(QUIET_STEPS + ["--no-voices"], "1\n\n")
+    assert "espeak-ng (neural voices skipped with --no-voices)" in result.stdout
+    assert not any(line.startswith("download") for line in dry_lines(result))
+
+
+def test_dry_run_prints_decisions_and_downloads_nothing(env):
+    result = env.interactive(QUIET_STEPS + ["--piper", "--kokoro"], "6\n\n")
+    assert result.returncode == 0
+    assert any(line.startswith(f"download {PIPER}pt/pt_BR/faber/medium/") for line in dry_lines(result))
+    assert_nothing_done(env, result)
+
+
+# --- shell library: languages, catalogs, yes/no ---------------------------------------------------------
+def lib_env(**extra: str) -> Dict[str, str]:
+    env = {"SCRIPT_DIR": str(ROOT), "SYSTRAIL_FORCE_PROMPTS": "1", "LANG": "C.UTF-8"}
+    env.update(extra)
+    return env
+
+
+def test_shell_language_table_matches_python():
+    out = bash_lib('for c in "${LANGUAGE_CODES[@]}"; do printf "%s=%s\\n" "$c" "${LANGUAGE_NAMES[$c]}"; done')
+    assert dict(line.split("=", 1) for line in out.stdout.splitlines()) == LANGUAGES
+    assert [line.split("=")[0] for line in out.stdout.splitlines()] == list(LANGUAGES)
+
+
+def test_shell_kokoro_table_matches_tts():
+    from systrail.alerting.tts import KOKORO_LANGUAGES
+    out = bash_lib('for c in "${!KOKORO_VOICES[@]}"; do printf "%s=%s\\n" "$c" "${KOKORO_VOICES[$c]}"; done')
+    table = dict(line.split("=", 1) for line in out.stdout.splitlines())
+    assert table == {code: voice for code, (_lang, voice) in KOKORO_LANGUAGES.items()}
+
+
+@pytest.mark.parametrize("code, engine", [("fr", "piper:fr_FR-siwis-medium"),
+                                          ("ja", "kokoro:jf_alpha"), ("ko", "espeak"),
+                                          ("id", "espeak"), ("zh-Hant", "piper:zh_CN-huayan-medium")])
+def test_tts_engine_for(code, engine):
+    assert bash_lib(f"tts_engine_for {code}").stdout == engine
+
+
+@pytest.mark.parametrize("answer, code", [("1", "en"), ("8", "zh-Hant"), ("zh-hant", "zh-Hant"),
+                                          ("JA", "ja"), ("011", "ko")])
+def test_parse_language_choice(answer, code):
+    assert bash_lib(f"parse_language_choice '{answer}'").stdout == code
+
+
+@pytest.mark.parametrize("answer", ["0", "12", "", "xx", "-1", "1.5"])
+def test_parse_language_choice_rejects(answer):
+    assert bash_lib(f"parse_language_choice '{answer}'").returncode == 1
+
+
+def test_t_substitutes_named_placeholders_and_falls_back_to_english():
+    out = bash_lib('i18n_load fr; t "Language: {language}" language="a&b/{x}"; echo; '
+                   't "not a catalog key {n}" n=3', lib_env())
+    first, second = out.stdout.splitlines()
+    assert first == fr("Language: {language}", language="a&b/{x}")
+    assert second == "not a catalog key 3"
+
+
+@pytest.mark.parametrize("code", list(LANGUAGES))
+def test_shell_hints_and_answers_match_the_wizard(code):
+    import systrail.wizard as wizard
+    out = bash_lib(f'i18n_load {code}; t "[Y/n]"; echo; t "[y/N]"; echo; '
+                   'printf "%s\\n" "${YES_WORDS[*]}" "${NO_WORDS[*]}"', lib_env())
+    hint_yes, hint_no, yes, no = out.stdout.splitlines()
+    tr = Translator(LOCALES_DIR, code)
+    assert (hint_yes, hint_no) == (tr.tr("[Y/n]"), tr.tr("[y/N]"))
+    assert set(yes.split()) == wizard._YES and set(no.split()) == wizard._NO
+
+
+@pytest.mark.parametrize("answer, expected", [("o", 0), ("O", 0), ("oui", 0), ("OUI", 0), ("y", 0),
+                                              ("yes", 0), ("да", 0), ("はい", 0), ("n", 1),
+                                              ("non", 1), ("NON", 1), ("nein", 1), ("", 1)])
+def test_ask_yes_no_accepts_every_language(answer, expected):
+    out = bash_lib(f'i18n_load fr; ask_yes_no "Q?" n <<<"{answer}"', lib_env())
+    assert out.returncode == expected
+    assert "Q? [o/N] " in out.stdout
+
+
+def test_ask_yes_no_invalid_then_valid_and_bounded():
+    out = bash_lib('i18n_load fr; printf "peut-être\\noui\\n" | ask_yes_no "Q?" n', lib_env())
+    assert out.returncode == 0 and fr("Please answer yes or no.") in out.stdout
+    out = bash_lib('i18n_load en; printf "maybe\\n%.0s" {1..12} | ask_yes_no "Q?" y', lib_env())
+    assert out.returncode == 0 and "Too many invalid answers" in out.stderr
+
+
+def test_ask_yes_no_without_prompts_prints_localized_default():
+    out = bash_lib('i18n_load fr; ask_yes_no "Q?" y', {"SCRIPT_DIR": str(ROOT), "ASSUME_YES": "1"})
+    assert out.returncode == 0 and out.stdout.strip() == f"Q? [O/n] {fr('yes')}"
+
+
+def test_missing_python3_falls_back_to_english(tmp_path):
+    empty = tmp_path / "bin"
+    empty.mkdir()
+    out = bash_lib('i18n_load fr; t "Start SysTrail now?"; echo; t "[Y/n]"; echo; '
+                   'echo "$I18N_LANGUAGE ${#I18N_MESSAGES[@]}"; ask_yes_no "Q?" n <<<"oui"',
+                   lib_env(PATH=str(empty)))
+    lines = out.stdout.splitlines()
+    assert lines[:3] == ["Start SysTrail now?", "[Y/n]", "fr 0"]
+    assert out.returncode == 0                             # built-in answers still accept "oui"
+
+
+def test_missing_catalog_falls_back_to_english(tmp_path):
+    out = bash_lib('i18n_load fr; t "Start SysTrail now?"',
+                   lib_env(SYSTRAIL_SOURCE_ROOT=str(tmp_path)))
+    assert out.stdout == "Start SysTrail now?"
+
+
+def test_configured_language(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"language": "ja"}')
+    assert bash_lib(f"configured_language '{path}'").stdout.strip() == "ja"
+    path.write_text("{broken")
+    assert bash_lib(f"configured_language '{path}'").stdout.strip() == ""
+    assert bash_lib(f"configured_language '{tmp_path}/none'").stdout.strip() == ""
+
+
+def test_note_wraps_long_text_by_characters():
+    text = " ".join(["énergie"] * 30)
+    out = bash_lib(f'note "{text}"')
+    lines = out.stdout.splitlines()
+    assert len(lines) > 1 and all(len(line) <= 92 for line in lines)
+    assert " ".join(line.strip() for line in lines) == text
+
+
+# --- localized installer and uninstaller -------------------------------------------------------------
+def test_french_installer_questions_use_french_and_o_n_hints(env):
+    make_rapl(env)
+    args = ["--dry-run", "--no-packages", "--no-applet", "--no-voices", "--language", "fr"]
+    result = env.interactive(args, "", extra={"DISPLAY": ":0"})
+    out = result.stdout
+    for question in ("Start SysTrail automatically when you log in?", "Start SysTrail now?",
+                     "Load the drivetemp module now and at every boot?"):
+        assert f"{fr(question)} [O/n]" in out or f"{fr(question)} [o/N]" in out, question
+        assert question not in out
+    assert fr("Autostart") in out and "--- Autostart ---" not in out
+    assert "[Y/n]" not in out and "[y/N]" not in out
+
+
+def test_french_answers_drive_the_installer(env):
+    args = ["--dry-run", "--no-packages", "--no-applet", "--no-voices", "--no-rapl-access",
+            "--no-drivetemp", "--language", "fr"]
+    # voice language: "oui"; autostart: "non"; start now: "O"
+    result = env.interactive(args, "oui\nnon\nO\n", extra={"DISPLAY": ":0"})
+    lines = dry_lines(result)
+    assert not any(line.startswith("manifest += autostart:") for line in lines)
+    assert any(line.startswith("setsid -f") for line in lines)
+
+
+def test_japanese_hints_follow_the_wizard(env):
+    result = env.interactive(QUIET_STEPS + ["--language", "ja", "--no-voices"], "")
+    hint = Translator(LOCALES_DIR, "ja").tr("[Y/n]")
+    assert f"{Translator(LOCALES_DIR, 'ja').tr('Use {language} for spoken alerts?', language='日本語')} {hint}" \
+        in result.stdout
+
+
+def test_english_output_unchanged(env):
+    result = env.install()
+    assert "--- Autostart ---" in result.stdout
+    assert "Start SysTrail automatically when you log in? [Y/n] yes" in result.stdout
+
+
+def test_uninstaller_uses_configured_language(env):
+    config = env.home / ".config/systrail/config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"language": "fr"}')
+    result = env.run(UNINSTALL, ["--dry-run", "--yes"])
+    assert fr("User configuration") in result.stdout
+    assert "[o/N]" in result.stdout or "[O/n]" in result.stdout
+    result = env.run(UNINSTALL, ["--dry-run", "--yes", "--language", "en"])
+    assert "--- User configuration ---" in result.stdout
+
+
+def test_uninstaller_auto_language_uses_locale(env):
+    config = env.home / ".config/systrail/config.json"
+    config.parent.mkdir(parents=True)
+    config.write_text('{"language": "auto"}')
+    result = env.run(UNINSTALL, ["--dry-run", "--yes"], extra={"LANG": "fr_FR.UTF-8"})
+    assert fr("User configuration") in result.stdout
+
+
+def test_extractor_finds_shell_strings_and_no_dynamic_keys():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("extract_strings", ROOT / "tools" / "extract_strings.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    strings = module.shell_strings()
+    assert "Start SysTrail now?" in strings and "Install Kokoro TTS (~{size} download)?" in strings
+    assert "{bindir} is not in your PATH: add 'export PATH=\"{bindir}:$PATH\"' to ~/.profile." in strings
+    assert module.shell_problems() == []
+    assert set(strings) <= set(module.source_strings())
+
+
+# --- start step: GNOME reload, RAPL group, liveness ----------------------------------------------------
+GNOME_START = ["--no-packages", "--no-voices", "--no-rapl-access", "--no-drivetemp", "--start"]
+
+
+def test_gnome_x11_reloads_shell_before_starting(env):
+    result = env.install(*GNOME_START, extra={"DISPLAY": ":0", "FAKE_GNOME_VERSION": "46.0"})
+    lines = dry_lines(result)
+    replace = lines.index("setsid gnome-shell --replace >/dev/null 2>&1 </dev/null &")
+    start = next(i for i, line in enumerate(lines) if line.startswith("setsid -f"))
+    assert replace < start
+    assert lines.count("gnome-extensions enable systrail@systrail.local") >= 1
+    assert "Reloading GNOME Shell" in result.stdout
+    assert "press Alt+F2" not in result.stdout
+    assert not [c for c in env.recorded() if "--replace" in c or c.startswith("sg ")]
+
+
+def test_gnome_wayland_never_reloads(env):
+    result = env.install(*GNOME_START, extra={"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0",
+                                              "XDG_SESSION_TYPE": "wayland"})
+    assert not any("--replace" in line for line in dry_lines(result))
+    assert "log out and back in" in result.stdout
+
+
+def test_gnome_extension_already_active_no_reload(env):
+    result = env.install(*GNOME_START, extra={"DISPLAY": ":0", "FAKE_GNOME_EXT_STATE": "ACTIVE"})
+    assert not any("--replace" in line for line in dry_lines(result))
+    assert "already active" in result.stdout
+    assert "press Alt+F2" not in result.stdout
+
+
+def test_start_declined_keeps_notes_only(env):
+    result = env.install("--no-packages", "--no-voices", "--rapl-access", "--no-drivetemp",
+                         "--no-start", extra={"DISPLAY": ":0"})
+    lines = dry_lines(result)
+    assert not any("--replace" in line or line.startswith(("sg ", "setsid -f")) for line in lines)
+    assert "press Alt+F2" in result.stdout and "next login" in result.stdout
+
+
+def test_rapl_group_just_added_starts_through_sg(env):
+    result = env.install("--no-packages", "--no-voices", "--no-applet", "--rapl-access",
+                         "--no-drivetemp", "--start", extra={"DISPLAY": ":0"})
+    lines = dry_lines(result)
+    sg = [line for line in lines if line.startswith("sg systrail -c ")]
+    assert sg and "setsid -f" in sg[0] and "systrail run" in sg[0]
+    assert not any(line.startswith("setsid -f") for line in lines)
+    assert "RAPL counters are readable now" in result.stdout
+
+
+def test_rapl_group_already_effective_no_sg(env):
+    result = env.install("--no-packages", "--no-voices", "--no-applet", "--rapl-access",
+                         "--no-drivetemp", "--start",
+                         extra={"DISPLAY": ":0", "FAKE_GROUPS": "users systrail"})
+    lines = dry_lines(result)
+    assert not any(line.startswith("sg ") for line in lines)
+    assert any(line.startswith("setsid -f") for line in lines)
+
+
+def test_rapl_without_sg_falls_back_with_note(env):
+    (env.bin / "sg").unlink()
+    path = f"{env.bin}:/usr/bin:/bin"
+    if shutil.which("sg", path=path):
+        pytest.skip("a real sg is installed in /usr/bin: cannot simulate its absence")
+    result = env.install("--no-packages", "--no-voices", "--no-applet", "--rapl-access",
+                         "--no-drivetemp", "--start", extra={"DISPLAY": ":0"})
+    lines = dry_lines(result)
+    assert any(line.startswith("setsid -f") for line in lines)
+    assert "next login" in result.stdout
+
+
+# --- interpreter, Qt check, package verification ----------------------------------------------------
+def test_distribution_python_preferred_over_path(env):
+    env._stub("python3", 'echo "Python 3.14.0"\n')               # e.g. Linuxbrew first in PATH
+    result = env.install()
+    lines = dry_lines(result)
+    assert any(line.startswith("/usr/bin/python3 -m venv --system-site-packages") for line in lines)
+    assert "Python:" in result.stdout and "/usr/bin/python3" in result.stdout
+
+
+def test_python_option_and_environment(env):
+    custom = env.tmp / "py" / "python3"
+    custom.parent.mkdir()
+    custom.symlink_to("/usr/bin/python3")
+    lines = dry_lines(env.install("--python", str(custom)))
+    assert any(line.startswith(f"{custom} -m venv") for line in lines)
+    lines = dry_lines(env.install(extra={"SYSTRAIL_PYTHON": str(custom)}))
+    assert any(line.startswith(f"{custom} -m venv") for line in lines)
+
+
+def test_pip_and_setuptools_upgraded_then_installation_verified(env):
+    lines = dry_lines(env.install())
+    upgrade = next(i for i, line in enumerate(lines) if "pip install --upgrade pip setuptools\\>=61 wheel" in line)
+    source = next(i for i, line in enumerate(lines) if f"pip install --upgrade {ROOT}" in line)
+    verify = next(i for i, line in enumerate(lines) if "imports systrail and systrail.cli (version 1.0.0)" in line)
+    assert upgrade < source < verify
+    assert any("loads QtGui and QtWidgets" in line for line in lines)
+
+
+def source_install(env: Env, snippet: str, extra: Optional[Dict[str, str]] = None):
+    """Source install.sh (main is not run) and run ``snippet`` with stub commands only."""
+    script = (f"source '{INSTALL}'; DRY_RUN=0; BINDIR='{env.home}/bin'; "
+              f"LOG_FILE='{env.home}/systrail.log'; VENV_DIR='{env.home}/venv'; {snippet}")
+    full = env.environ(extra=extra)
+    return subprocess.run([BASH, "-c", script], env=full, capture_output=True, text=True, timeout=60)
+
+
+def fake_venv(env: Env, body: str) -> Path:
+    venv = env.home / "venv"
+    (venv / "bin").mkdir(parents=True)
+    python = venv / "bin" / "python"
+    python.write_text("#!/bin/sh\n" + body)
+    python.chmod(0o755)
+    return venv
+
+
+def test_verify_installation_detects_unknown_package(env):
+    fake_venv(env, "exit 1\n")                                    # import systrail fails
+    result = source_install(env, "verify_installation")
+    assert result.returncode != 0 and "import systrail" in result.stderr
+
+
+def test_verify_installation_version_mismatch_and_success(env):
+    fake_venv(env, 'echo "0.9"\n')
+    result = source_install(env, "verify_installation")
+    assert result.returncode != 0 and "0.9" in result.stderr
+    (env.home / "venv/bin/python").write_text('#!/bin/sh\necho "1.0.0"\n')
+    result = source_install(env, "verify_installation")
+    assert result.returncode == 0 and "1.0.0" in result.stdout
+
+
+def test_qt_available_requires_qtgui_and_an_application(env):
+    fake_venv(env, f'echo "$QT_QPA_PLATFORM $*" >> "{env.calls}"\nexit 1\n')
+    result = source_install(env, "qt_available && echo YES || echo NO")
+    assert result.stdout.strip() == "NO"
+    call = env.recorded()[0]
+    assert call.startswith("offscreen -c") and "QtGui" in call and "QApplication" in call
+
+
+def test_venv_built_with_another_interpreter_is_rebuilt(env):
+    venv = fake_venv(env, "exit 0\n")
+    (venv / "pyvenv.cfg").write_text("home = /home/linuxbrew/.linuxbrew/bin\n")
+    result = source_install(env, "PYTHON=/usr/bin/python3; venv_matches_python && echo SAME || echo OTHER")
+    assert result.stdout.strip() == "OTHER"
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    result = source_install(env, "PYTHON=/usr/bin/python3; venv_matches_python && echo SAME || echo OTHER")
+    assert result.stdout.strip() == "SAME"
+
+
+# --- launcher integration ---------------------------------------------------------------------------
+def test_installer_installs_the_launcher(env):
+    lines = dry_lines(env.install())
+    app = env.home / ".local/share/systrail/launcher"
+    bindir = env.home / ".local/bin"
+    assert f"install -D -m 0755 {ROOT}/load-and-start-systrail.sh {app}/load-and-start-systrail.sh" in lines
+    assert f"install -D -m 0644 {ROOT}/scripts/lib/common.sh {app}/scripts/lib/common.sh" in lines
+    assert f"install -D -m 0644 {ROOT}/scripts/lib/sensors.sh {app}/scripts/lib/sensors.sh" in lines
+    assert f"ln -sfn {app}/load-and-start-systrail.sh {bindir}/systrail-start" in lines
+    assert f"manifest += file:{bindir}/systrail-start" in lines
+    assert f"manifest += dir:{app}" in lines
+
+
+def test_installer_start_now_runs_the_launcher(env):
+    result = env.install("--start", extra={"DISPLAY": ":0"})
+    out = result.stdout
+    assert out.index("--- Start ---") < out.index("--- Starting SysTrail ---") < out.index("--- Done ---")
+    assert "imports systrail and a working Qt binding" in out          # launcher's own plan
+
+
+def test_start_declined_mentions_the_launcher(env):
+    result = env.install("--no-start", extra={"DISPLAY": ":0"})
+    assert "systrail-start" in result.stdout
+    assert "--- Starting SysTrail ---" not in result.stdout
+
+
+def test_uninstall_without_manifest_removes_the_launcher(env):
+    result = env.run(UNINSTALL, ["--dry-run", "--yes"])
+    lines = dry_lines(result)
+    assert f"rm -rf -- {env.home}/.local/bin/systrail-start" in lines
+    assert f"rm -rf -- {env.home}/.local/share/systrail/launcher" in lines

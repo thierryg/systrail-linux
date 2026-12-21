@@ -50,7 +50,10 @@ desktop notifications, soft beeps or synthesized speech (Piper, Kokoro or espeak
   | System | processes, threads, zombies, open files, uptime |
 
 - **Grafana-like dashboard**: grid of time series, gauges, stat and bar gauge panels,
-  configurable at any time from the settings dialog (changes apply live, no restart).
+  configurable at any time from the settings dialog (changes apply live, no restart);
+  responsive: columns adapt to the window width.
+- **Metric curves in the tray** (optional): a popup with one sparkline per metric, opened from
+  the tray menu, a left click or `systrail curves`.
 - **Hardware and OS map**: CPU, memory, motherboard/BIOS, GPUs, disks, network interfaces,
   USB/PCI devices, distribution, kernel, desktop and display server; export as text, JSON,
   Markdown or HTML.
@@ -74,6 +77,7 @@ Screenshots live in [`docs/assets/screenshots`](docs/assets/screenshots/):
 |---|---|
 | Tray indicators (GNOME, KDE, XFCE) | `docs/assets/screenshots/tray.png` |
 | Dashboard | `docs/assets/screenshots/dashboard.png` |
+| Metric curves popup (tray) | `docs/assets/screenshots/curves-popup.png` |
 | Settings: metrics, colors, thresholds | `docs/assets/screenshots/settings.png` |
 | Hardware and OS inventory | `docs/assets/screenshots/inventory.png` |
 | Kernel log and syslog viewer | `docs/assets/screenshots/logs.png` |
@@ -241,13 +245,14 @@ systrail wizard                      # interactive setup at any time
 ## Command-line usage
 
 ```text
-systrail [run|dashboard|settings|inventory|metrics|logs|config|wizard|doctor] [options]
+systrail [run|dashboard|curves|settings|inventory|metrics|logs|config|wizard|doctor] [options]
 ```
 
 | Command | Description |
 |---|---|
 | `run` (default) | start the system tray |
 | `dashboard` | open the dashboard window (in the running instance if any) |
+| `curves` | open the tray metric curves popup (in the running instance if any) |
 | `settings` | open the settings dialog (in the running instance if any) |
 | `inventory` | print or export the hardware/OS map (`-f text\|json\|markdown\|html`, `-o FILE`); `--window` opens the inventory window instead |
 | `metrics` | print the current metrics once, or continuously with `-w` (`--json`, metric keys) |

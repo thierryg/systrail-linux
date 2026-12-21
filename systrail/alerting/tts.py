@@ -4,13 +4,19 @@ Engines (Strategy, registered in :data:`TTS_ENGINES`), in the order used by ``en
 
 ``piper``   ``piper`` CLI (text on standard input, WAV output) or the ``piper`` Python module;
             voice model ``<lang>*.onnx`` + ``.onnx.json`` (configured path or
-            ``$XDG_DATA_HOME/systrail/voices``), chosen per UI language.
+            ``$XDG_DATA_HOME/systrail/voices`` or its ``piper/`` subdirectory), chosen per
+            speech language.
 ``kokoro``  ``kokoro-onnx`` Python package, imported lazily on first use (it pulls numpy and
             onnxruntime, which would slow down the tray start); model ``kokoro-v1.0.onnx`` and
-            voices ``voices-v1.0.bin``.
+            voices ``voices-v1.0.bin`` (configured paths, else ``voices/`` or ``voices/kokoro/``).
 ``espeak``  ``espeak-ng`` (formant synthesis, robotic but tiny and available everywhere).
 
-Kokoro language table (UI language -> Kokoro ``lang`` and default voice). Kokoro v1.0 has no
+Speech language: ``VoiceConfig.language`` when it is not ``"auto"``, otherwise the interface
+language (:func:`speech_language`); it selects the Piper voice file, the Kokoro ``lang`` and
+voice and the espeak-ng ``-v`` voice. Changing it in the settings applies to the next utterance
+(``configure`` replaces the configuration; no engine restart is needed).
+
+Kokoro language table (speech language -> Kokoro ``lang`` and default voice). Kokoro v1.0 has no
 German, Dutch, Indonesian, Russian or Korean voices: those languages fall back to ``en-us`` (the
 text is then read with an English voice; choose Piper or espeak-ng for them).
 
@@ -112,6 +118,20 @@ def voices_dir(env: Optional[Mapping[str, str]] = None) -> str:
     return str(data_dir(env) / "voices")
 
 
+def voice_search_dirs(engine: str, env: Optional[Mapping[str, str]] = None) -> List[str]:
+    """Directories searched for an engine's default voice files: the voices directory itself
+    and its ``<engine>/`` subdirectory, where the installer stores them."""
+    base = voices_dir(env)
+    return [base, os.path.join(base, engine)]
+
+
+def speech_language(cfg: VoiceConfig, interface_language: str) -> str:
+    """Language spoken: ``cfg.language`` unless ``"auto"`` (or unknown), else the interface's."""
+    if cfg.language and cfg.language != "auto" and cfg.language in ESPEAK_VOICES:
+        return cfg.language
+    return interface_language
+
+
 def kokoro_language(language: str) -> Tuple[str, str]:
     """Return ``(kokoro_lang, default_voice)`` for a UI language (fallback ``en-us``)."""
     return KOKORO_LANGUAGES.get(language, KOKORO_FALLBACK)
@@ -195,6 +215,10 @@ class EngineSpeaker(Speaker):
     def configure(self, cfg: VoiceConfig) -> None:
         self.cfg = cfg
 
+    def speech_language(self) -> str:
+        """Language of the next utterance (see :func:`speech_language`)."""
+        return speech_language(self.cfg, self.language())
+
     def _play_wav(self, render: Callable[[str], None]) -> None:
         """Create a temporary WAV with ``render(path)``, apply the volume, play it, delete it."""
         handle, path = tempfile.mkstemp(prefix="systrail-tts-", suffix=".wav")
@@ -250,10 +274,9 @@ class PiperSpeaker(EngineSpeaker):
         if cfg.piper_model:
             path = os.path.expanduser(cfg.piper_model)
             return path if os.path.isfile(path) else None
-        base = voices_dir(env)
         prefixes = PIPER_PREFIXES.get(language, (language.split("-")[0],)) + PIPER_PREFIXES["en"]
         for prefix in prefixes:
-            for folder in (base, os.path.join(base, "piper")):
+            for folder in voice_search_dirs("piper", env):
                 for path in sorted(glob.glob(os.path.join(folder, f"{prefix}*.onnx"))):
                     if os.path.isfile(path + ".json"):
                         return path
@@ -302,7 +325,7 @@ class PiperSpeaker(EngineSpeaker):
                 voice.synthesize(text, wav, length_scale=length_scale)
 
     def say(self, text: str) -> None:
-        model = self.find_model(self.cfg, self.language(), self.env)
+        model = self.find_model(self.cfg, self.speech_language(), self.env)
         if model is None:
             raise TTSError("piper: no voice model found")
         backend = self.backend(self.runner)
@@ -338,13 +361,23 @@ class KokoroSpeaker(EngineSpeaker):
         self._lock = threading.Lock()
 
     @staticmethod
+    def default_path(name: str, env: Optional[Mapping[str, str]] = None) -> str:
+        """``name`` in the first voice directory holding it (``voices/``, ``voices/kokoro/``);
+        the installer's location ``voices/kokoro/<name>`` when none does."""
+        folders = voice_search_dirs("kokoro", env)
+        for folder in folders:
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                return path
+        return os.path.join(folders[-1], name)
+
+    @staticmethod
     def model_paths(cfg: VoiceConfig, env: Optional[Mapping[str, str]] = None) -> Tuple[str, str]:
-        """``(model, voices)`` paths: configured values or the defaults in the voices dir."""
-        base = voices_dir(env)
+        """``(model, voices)`` paths: configured values or the defaults in the voices dirs."""
         model = os.path.expanduser(cfg.kokoro_model) if cfg.kokoro_model else \
-            os.path.join(base, KOKORO_MODEL)
+            KokoroSpeaker.default_path(KOKORO_MODEL, env)
         voices = os.path.expanduser(cfg.kokoro_voices) if cfg.kokoro_voices else \
-            os.path.join(base, KOKORO_VOICES)
+            KokoroSpeaker.default_path(KOKORO_VOICES, env)
         return model, voices
 
     @classmethod
@@ -370,7 +403,7 @@ class KokoroSpeaker(EngineSpeaker):
             return self._engine
 
     def say(self, text: str) -> None:
-        language = self.language()
+        language = self.speech_language()
         lang, _ = kokoro_language(language)
         voice = kokoro_voice(language, self.cfg.kokoro_voice)
         engine = self.engine()
@@ -422,7 +455,7 @@ class EspeakSpeaker(EngineSpeaker):
             raise TTSError("espeak-ng is not installed")
         timeout = 10.0 + len(text) / 8.0
         try:
-            self.runner.run(self.command(text, self.language(), program), timeout=timeout)
+            self.runner.run(self.command(text, self.speech_language(), program), timeout=timeout)
         except CommandError as exc:
             raise TTSError(f"espeak: {exc}") from None
 

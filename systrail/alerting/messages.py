@@ -17,12 +17,12 @@ from __future__ import annotations
 import logging
 import math
 import string
-from typing import Mapping
+from typing import Mapping, Optional
 
 from systrail.alerting.model import AlertState
 from systrail.core import catalog
 from systrail.core.units import format_value
-from systrail.i18n import N_, tr
+from systrail.i18n import N_, tr, tr_in
 
 log = logging.getLogger(__name__)
 
@@ -38,10 +38,18 @@ class _KeepMissing(dict):
         return "{" + key + "}"
 
 
-def metric_label(key: str) -> str:
-    """Translated label of a metric, or the key itself for an unknown metric."""
+def _translate(language: Optional[str], message: str, **params: object) -> str:
+    """``tr`` in the interface language, or ``tr_in`` when a language is given."""
+    if language is None:
+        return tr(message, **params)
+    return tr_in(language, message, **params)
+
+
+def metric_label(key: str, language: Optional[str] = None) -> str:
+    """Translated label of a metric (interface language unless ``language`` is given), or the
+    key itself for an unknown metric."""
     if catalog.has_spec(key):
-        return tr(catalog.get_spec(key).label)
+        return _translate(language, catalog.get_spec(key).label)
     return key
 
 
@@ -68,7 +76,7 @@ def render_template(template: str, params: Mapping[str, str]) -> str:
 
 
 def build_message(key: str, state: AlertState, value: float, limit: float,
-                  template: str = "") -> str:
+                  template: str = "", language: Optional[str] = None) -> str:
     """Build the translated message of an alert event.
 
     Args:
@@ -78,16 +86,18 @@ def build_message(key: str, state: AlertState, value: float, limit: float,
         value: Current value.
         limit: Threshold value.
         template: Optional user template for FIRING/REMINDER events.
+        language: Language code of the text (default: the interface language); used for
+            alerts spoken in another language than the interface's.
     """
-    params = {"label": metric_label(key), "value": format_metric_value(key, value),
+    params = {"label": metric_label(key, language), "value": format_metric_value(key, value),
               "limit": format_metric_value(key, limit)}
     if state is AlertState.RESOLVED:
-        return tr(RESOLVED_TEMPLATE, **params)
+        return _translate(language, RESOLVED_TEMPLATE, **params)
     if state is AlertState.CLEARED:
-        return tr(CLEARED_TEMPLATE, **params)
+        return _translate(language, CLEARED_TEMPLATE, **params)
     if template.strip():
         try:
             return render_template(template, params)
         except (ValueError, IndexError, KeyError) as exc:
             log.warning("invalid alert message template for %s: %s", key, exc)
-    return tr(FIRING_TEMPLATE, **params)
+    return _translate(language, FIRING_TEMPLATE, **params)

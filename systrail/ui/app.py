@@ -121,6 +121,7 @@ class WindowManager:
         self.inventory: Any = None
         self.logs: Any = None
         self.settings: Any = None
+        self.curves: Any = None
 
     @staticmethod
     def _raise(window: Any) -> None:
@@ -139,6 +140,20 @@ class WindowManager:
             self.dashboard.setWindowIcon(app_icon())
         self._raise(self.dashboard)
         self.dashboard.refresh(force=True)
+
+    def _curves_popup(self) -> Any:
+        if self.curves is None:
+            from systrail.ui.popup import CurvesPopup
+            a = self.app
+            self.curves = CurvesPopup(a.config, a.history, now=a.clock_time,
+                                      available=a.available_keys)
+            self.curves.dashboard_requested.connect(self.open_dashboard)
+            self.curves.settings_requested.connect(self.open_settings)
+        return self.curves
+
+    def open_curves(self, anchor: Any = None) -> None:
+        """Toggle the tray "metric curves" popup (next to the tray icon or the cursor)."""
+        self._curves_popup().toggle_at(anchor)
 
     def open_inventory(self) -> None:
         if self.inventory is None:
@@ -173,20 +188,23 @@ class WindowManager:
         self.settings = None
 
     def open(self, name: str) -> None:
-        {"dashboard": self.open_dashboard, "inventory": self.open_inventory,
+        {"dashboard": self.open_dashboard, "curves": self.open_curves,
+         "inventory": self.open_inventory,
          "logs": self.open_logs, "settings": self.open_settings}.get(name, self.open_dashboard)()
 
     def apply_config(self, config: AppConfig) -> None:
-        for window in (self.dashboard, self.inventory, self.logs):
+        for window in (self.dashboard, self.inventory, self.logs, self.curves):
             if window is not None:
                 window.apply_config(config)
 
     def refresh(self, samples: Any = None) -> None:
         if self.dashboard is not None:
             self.dashboard.refresh(samples)
+        if self.curves is not None:
+            self.curves.refresh(samples)
 
     def close_all(self) -> None:
-        for window in (self.dashboard, self.inventory, self.logs, self.settings):
+        for window in (self.dashboard, self.inventory, self.logs, self.settings, self.curves):
             if window is not None:
                 window.close()
 
@@ -237,6 +255,7 @@ class SysTrailApp(QtCore.QObject):
                               open_inventory=self.windows.open_inventory,
                               open_logs=self.windows.open_logs,
                               open_settings=self.windows.open_settings,
+                              open_curves=self.windows.open_curves,
                               toggle_indicator=self.toggle_indicator,
                               toggle_pause=self.toggle_pause, about=self.about,
                               quit=self.qapp.quit)
@@ -366,6 +385,10 @@ class SysTrailApp(QtCore.QObject):
         log.info("configuration changed on disk: applying it")
         self.apply_config(config)
         return True
+
+    def available_keys(self) -> list:
+        """Metric keys this machine can produce (unavailable collectors excluded)."""
+        return [k for k in self.config.needed_keys() if k not in self.unavailable]
 
     def handle_command(self, command: str) -> None:
         """Run a command received from another ``systrail`` process (single instance)."""

@@ -445,7 +445,7 @@ def probes(monkeypatch):
         [types.SimpleNamespace(name="journal")] if state["logs"] else [],
         [] if state["logs"] else ["dmesg: permission denied"]))
     monkeypatch.setattr(alerting_pkg, "available_tts_engines",
-                        lambda: ["piper", "espeak"] if state["tts"] else [])
+                        lambda *_a, **_k: ["piper", "espeak"] if state["tts"] else [])
 
     class DBusNotifier:
         pass

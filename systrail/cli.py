@@ -4,6 +4,7 @@ Commands
 --------
 ``run`` (default)   start the system tray (Qt)
 ``dashboard``       open the dashboard (in the running instance if there is one)
+``curves``          open the tray metric curves popup (same forwarding)
 ``settings``        open the settings dialog (in the running instance if there is one)
 ``inventory``       print or export the hardware/OS map (text, json, markdown, html);
                     ``--window`` opens the inventory window instead
@@ -392,6 +393,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("qt_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     dash = sub.add_parser("dashboard", help="open the dashboard window")
     dash.add_argument("qt_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
+    curv = sub.add_parser("curves", help="open the tray metric curves popup")
+    curv.add_argument("qt_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
     sett = sub.add_parser("settings", help="open the settings dialog (live configuration)")
     sett.add_argument("qt_args", nargs=argparse.REMAINDER, help=argparse.SUPPRESS)
 
@@ -431,7 +434,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 #: Commands whose remaining arguments are passed through untouched (to Qt or to the wizard).
-_PASSTHROUGH = {"run": "qt_args", "dashboard": "qt_args", "settings": "qt_args",
+_PASSTHROUGH = {"run": "qt_args", "dashboard": "qt_args", "curves": "qt_args",
+                "settings": "qt_args",
                 "wizard": "wizard_args"}
 #: Global options that take a value (needed to find the command word in ``argv``).
 _VALUE_OPTIONS = ("--config", "--lang")
@@ -483,6 +487,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     handlers: Dict[str, Callable[[argparse.Namespace], int]] = {
         "run": cmd_run,
         "dashboard": lambda a: cmd_run(a, window="dashboard"),
+        "curves": lambda a: cmd_run(a, window="curves"),
         "settings": lambda a: cmd_run(a, window="settings"),
         "inventory": cmd_inventory,
         "metrics": cmd_metrics,

@@ -79,6 +79,9 @@ item.
 | `tray.window_s` | int | `60` | 10 … 3600 | Time window plotted by the `graph` style, in seconds. |
 | `tray.show_threshold` | bool | `true` |  | Draw the threshold as a dashed line in the icon. |
 | `tray.blink_on_alert` | bool | `true` |  | Blink the red border of an icon while one of its metrics is firing. |
+| `tray.click_action` | enum | `"dashboard"` | `dashboard`, `curves` | Left click on a tray icon: open the dashboard, or toggle the metric curves popup. |
+| `tray.curves_metrics` | list of keys | `[]` | catalog keys | Metrics of the curves popup, in catalog order; empty = every collected metric. Listed metrics are always collected. |
+| `tray.curves_window_s` | int | `300` | 30 … 3600 | Time span of the curves popup sparklines, in seconds. |
 | `dashboard.panels` | list | see below | ≥ 1 item | Ordered list of dashboard panels. |
 | `dashboard.panels[].id` | string | — | unique | Unique identifier of the panel. |
 | `dashboard.panels[].title` | string | — |  | Panel title. |
@@ -111,6 +114,7 @@ item.
 | `logs.max_lines` | int | `5000` | 100 … 1e+06 | Capacity of the log viewer (oldest lines are dropped). |
 | `logs.min_priority` | int | `7` | 0 … 7 | Least severe priority kept by default (0 emerg … 7 debug). |
 | `logs.backlog` | int | `200` | 0 … 100000 | Number of past lines loaded per source when the log viewer opens. |
+| `voice.language` | enum | `"auto"` | `auto`, `en`, `fr`, `de`, `nl`, `es`, `pt`, `id`, `zh-Hant`, `ja`, `ru`, `ko` |  |
 
 *`per metric`: the default comes from the metric catalog (see the metrics reference); `metrics.<key>.threshold.hysteresis` defaults to 5 for percentage metrics and 0 otherwise.*
 <!-- END GENERATED: config -->

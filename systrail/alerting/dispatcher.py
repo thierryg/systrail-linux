@@ -19,6 +19,10 @@ Routing rules for an event of metric ``key``:
 
 Failures of an action are logged and never propagate. :meth:`AlertDispatcher.test` runs one
 action regardless of the switches (the settings dialog's "Test" buttons).
+
+Spoken alerts use ``config.voice.language`` when it differs from the interface language: the
+text is then rebuilt in that language (:meth:`AlertDispatcher.spoken_text`), so that a Japanese
+voice never reads a French sentence.
 """
 
 from __future__ import annotations
@@ -31,14 +35,15 @@ import threading
 from typing import List, Optional
 
 from systrail.alerting.beep import Beeper, create_beeper
+from systrail.alerting.messages import build_message
 from systrail.alerting.model import AlertEvent, AlertState
 from systrail.alerting.notify import Notifier, create_notifier
-from systrail.alerting.tts import SerializedSpeaker, Speaker, create_speaker
+from systrail.alerting.tts import SerializedSpeaker, Speaker, create_speaker, speech_language
 from systrail.collectors.base import CommandRunner
 from systrail.config.schema import AlertActions, AppConfig
 from systrail.core import catalog
 from systrail.errors import AlertError
-from systrail.i18n import tr
+from systrail.i18n import tr, tr_in, translator
 
 log = logging.getLogger(__name__)
 
@@ -184,8 +189,24 @@ class AlertDispatcher:
             if actions.beep and cfg.beep.enabled:
                 commands.append(BeepCommand(self.beeper))
             if actions.voice and cfg.voice.enabled:
-                commands.append(SpeakCommand(self.speaker, event.message))
+                commands.append(SpeakCommand(self.speaker, self.spoken_text(event)))
         return commands
+
+    def voice_language(self) -> Optional[str]:
+        """Language of spoken alerts when it differs from the interface language, else None."""
+        language = speech_language(self._config.voice, translator().language)
+        return None if language == translator().language else language
+
+    def spoken_text(self, event: AlertEvent) -> str:
+        """Text spoken for ``event``: its message, rebuilt in the voice language when the voice
+        speaks another language than the interface (a voice cannot read a foreign text)."""
+        language = self.voice_language()
+        if language is None:
+            return event.message
+        template = self._config.metric(event.key).threshold.message \
+            if catalog.has_spec(event.key) else ""
+        return build_message(event.key, event.state, event.value, event.limit, template,
+                             language=language)
 
     def handle(self, event: AlertEvent) -> None:
         """Queue the actions configured for ``event`` (returns immediately)."""
@@ -207,7 +228,9 @@ class AlertDispatcher:
         elif action == "beep":
             command = BeepCommand(self.beeper)
         elif action == "voice":
-            command = SpeakCommand(self.speaker, message)
+            language = self.voice_language()
+            text = message if language is None else tr_in(language, "This is a SysTrail test alert")
+            command = SpeakCommand(self.speaker, text)
         else:
             raise ValueError(f"unknown alert action {action!r} (expected one of {ACTIONS})")
         self._submit(command)

@@ -74,3 +74,16 @@ def test_noop_marker():
 def test_placeholder_named_message():
     from systrail.i18n import tr
     assert tr("error: {message}", message="x") == "error: x"
+
+
+def test_tr_in_translates_without_switching_language():
+    from systrail.i18n import tr_in, translator
+    previous = translator().language
+    translator().set_language("en")
+    try:
+        assert tr_in("fr", "yes") == "oui"
+        assert tr_in("xx", "yes") == "yes"
+        assert tr_in("ja", "Language: {language}", language="X").count("X") == 1
+        assert translator().language == "en"
+    finally:
+        translator().set_language(previous)

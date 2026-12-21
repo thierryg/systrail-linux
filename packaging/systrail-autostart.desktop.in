@@ -2,7 +2,9 @@
 Type=Application
 Name=SysTrail
 Comment=Start the SysTrail system tray monitor at login
-Exec=@BINDIR@/systrail run
+# The launcher loads what the tray needs (GNOME extension, RAPL group) before starting it;
+# plain "systrail run" is the fallback when the launcher is missing.
+Exec=sh -c "if [ -x @BINDIR@/systrail-start ]; then exec @BINDIR@/systrail-start --quiet; else exec @BINDIR@/systrail run; fi"
 TryExec=@BINDIR@/systrail
 Icon=systrail
 Terminal=false

@@ -298,3 +298,52 @@ def test_factories_used_when_backends_not_given():
     assert type(d.beeper).__name__ == "NullBeeper"
     assert type(d.speaker).__name__ == "NullSpeaker"
     d.close()
+
+
+# --- voice language --------------------------------------------------------------------------------
+def test_voice_in_interface_language_speaks_the_event_message():
+    cfg = config()
+    cfg.voice.language = "en"                              # same as the interface: no rebuild
+    d, n, b, s = make(cfg)
+    assert d.voice_language() is None
+    d.handle(event())
+    assert s.spoken == [event().message]
+
+
+def test_voice_in_another_language_speaks_a_rebuilt_message():
+    cfg = config()
+    cfg.voice.language = "fr"
+    d, n, b, s = make(cfg)
+    assert d.voice_language() == "fr"
+    d.handle(event())
+    assert n.sent[0][1] == event().message                 # notification: interface language
+    assert s.spoken[0] != event().message
+    assert "95" in s.spoken[0] and "Température" in s.spoken[0]
+
+
+def test_voice_language_uses_the_user_template():
+    cfg = config()
+    cfg.voice.language = "de"
+    cfg.metrics[KEY].threshold.message = "{label}: {value}!"
+    d, n, b, s = make(cfg)
+    d.handle(event())
+    assert s.spoken[0].endswith("!") and s.spoken[0] != event().message
+
+
+def test_test_voice_is_spoken_in_the_voice_language():
+    cfg = config()
+    cfg.voice.language = "fr"
+    d, n, b, s = make(cfg)
+    d.test("voice")
+    d.test("notify")
+    assert s.spoken == ["Ceci est une alerte de test SysTrail"]
+    assert n.sent[0][1] == "This is a SysTrail test alert"
+
+
+def test_voice_language_change_reconfigures_the_speaker():
+    cfg = config()
+    d, n, b, s = make(cfg)
+    new = cfg.copy()
+    new.voice.language = "ja"
+    d.update_config(new)
+    assert s.configured and s.configured[-1].language == "ja"

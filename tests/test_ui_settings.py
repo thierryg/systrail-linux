@@ -221,3 +221,29 @@ def test_color_button_ignores_invalid():
     button = ColorButton("#ff0000")
     button.set_color("not a color")
     assert button.color == "#ff0000"
+
+
+def test_voice_language_combo_lists_auto_and_native_names():
+    a = dialog().alerts
+    assert a.voice_language.count() == 1 + len(LANGUAGES)
+    assert a.voice_language.itemData(0) == "auto"
+    assert a.voice_language.itemText(0) == "Same as interface"
+    assert [a.voice_language.itemText(i) for i in range(1, a.voice_language.count())] == \
+        list(LANGUAGES.values())
+    assert a.voice_language.currentData() == "auto"
+
+
+@pytest.mark.parametrize("code", ["auto", "fr", "zh-Hant", "ko"])
+def test_voice_language_round_trip(code):
+    config = AppConfig()
+    config.voice.language = code
+    d = dialog(config)
+    assert d.alerts.voice_language.currentData() == code
+    assert d.result_config().voice.language == code
+
+
+def test_voice_language_change_is_stored():
+    d = dialog()
+    d.alerts.voice_language.setCurrentIndex(d.alerts.voice_language.findData("ja"))
+    result = d.result_config()
+    assert result.voice.language == "ja" and result.language == "auto"

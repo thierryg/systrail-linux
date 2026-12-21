@@ -19,7 +19,7 @@ log = logging.getLogger(__name__)
 
 #: Commands understood by the running instance. ``reload-config`` re-reads the configuration
 #: file (sent by ``systrail config set/reset``); ``ping`` only checks that an instance runs.
-COMMANDS = ("dashboard", "settings", "inventory", "logs", "reload-config", "ping")
+COMMANDS = ("dashboard", "curves", "settings", "inventory", "logs", "reload-config", "ping")
 
 
 def server_name(suffix: str = "") -> str:

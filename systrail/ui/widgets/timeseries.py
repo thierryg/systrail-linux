@@ -25,6 +25,15 @@ TIME_AXIS_H = 18
 LEGEND_ROW_H = 17
 
 
+#: Below this legend width only the "Last" value column is shown.
+NARROW_LEGEND_W = 340.0
+
+
+def legend_columns(width: float) -> int:
+    """Number of value columns (Last, Min, Max) that fit in a legend ``width`` pixels wide."""
+    return 3 if width >= NARROW_LEGEND_W else 1
+
+
 def format_axis(value: float, series: Series) -> str:
     """Axis label: the series unit with no decimals for large values."""
     if value == 0:
@@ -144,8 +153,10 @@ class TimeseriesPanel(PanelWidget):
     def _paint_legend(self, painter: "QtGui.QPainter", rect: "QtCore.QRectF") -> None:
         t = self.theme
         painter.setFont(ui_font(11, bold=True))
-        cols = (tr("Last"), tr("Min"), tr("Max"))
-        col_w = min(90.0, rect.width() * 0.17)
+        # Responsive legend: narrow panels keep only the "Last" column (Grafana does the same).
+        count = legend_columns(rect.width())
+        cols = (tr("Last"), tr("Min"), tr("Max"))[:count]
+        col_w = min(90.0, rect.width() * (0.17 if count == 3 else 0.3))
         name_w = rect.width() - col_w * len(cols)
         header = QtCore.QRectF(rect.left(), rect.top(), rect.width(), LEGEND_ROW_H)
         for i, name in enumerate(cols):
@@ -165,7 +176,7 @@ class TimeseriesPanel(PanelWidget):
             draw_text(painter, QtCore.QRectF(rect.left() + 20, y, name_w - 20, LEGEND_ROW_H),
                       label, qcolor(t.text),
                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, shadow=False)
-            for i, value in enumerate((series.last, series.minimum, series.peak)):
+            for i, value in enumerate((series.last, series.minimum, series.peak)[:count]):
                 text = format_value(value, series.unit) if value is not None else "—"
                 color = qcolor(ALERT_COLOR) if (i == 0 and series.in_breach) else qcolor(t.text)
                 draw_text(painter, QtCore.QRectF(rect.left() + name_w + i * col_w, y, col_w,

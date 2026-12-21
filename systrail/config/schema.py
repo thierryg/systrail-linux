@@ -238,6 +238,10 @@ class TrayConfig:
     window_s: int = 60                      # time span plotted inside a tray icon
     show_threshold: bool = True             # draw the threshold line in the icons
     blink_on_alert: bool = True
+    # Optional "metric curves" popup opened from the tray (one sparkline per metric).
+    click_action: str = "dashboard"         # left click on a tray icon: dashboard | curves
+    curves_metrics: List[str] = field(default_factory=list)   # empty = every collected metric
+    curves_window_s: int = 300              # time span of the popup sparklines
 
     @staticmethod
     def default_indicators() -> List[IndicatorConfig]:
@@ -265,7 +269,32 @@ class TrayConfig:
                    icon_size=_get(raw, "icon_size", 64, _number(16, 256), "tray", problems, int),
                    window_s=_get(raw, "window_s", 60, _number(10, 3600), "tray", problems, int),
                    show_threshold=_get(raw, "show_threshold", True, _is_bool, "tray", problems),
-                   blink_on_alert=_get(raw, "blink_on_alert", True, _is_bool, "tray", problems))
+                   blink_on_alert=_get(raw, "blink_on_alert", True, _is_bool, "tray", problems),
+                   click_action=_get(raw, "click_action", "dashboard", _choice(CLICK_ACTIONS),
+                                     "tray", problems),
+                   curves_metrics=_metric_list(raw.get("curves_metrics", []),
+                                               "tray.curves_metrics", problems),
+                   curves_window_s=_get(raw, "curves_window_s", 300, _number(30, 3600), "tray",
+                                        problems, int))
+
+
+#: Left-click actions of a tray icon.
+CLICK_ACTIONS = ("dashboard", "curves")
+
+
+def _metric_list(raw: Any, path: str, problems: _Problems) -> List[str]:
+    """Known metric keys of ``raw`` (unknown or non-string entries reported and dropped)."""
+    if not isinstance(raw, list):
+        problems.add(path, "must be a list of metric keys, ignored")
+        return []
+    result: List[str] = []
+    for item in raw:
+        if isinstance(item, str) and catalog.has_spec(item):
+            if item not in result:
+                result.append(item)
+        else:
+            problems.add(path, f"unknown metric {item!r}, ignored")
+    return result
 
 
 @dataclass
@@ -394,10 +423,14 @@ class VoiceConfig:
 
     ``engine = "auto"`` picks the first available of piper, kokoro, espeak. Model paths are
     voice files downloaded by the installer (empty = the installer's default location).
+    ``language`` is the language spoken: ``auto`` follows the interface language, otherwise
+    one of the interface language codes (alerts are then spoken in that language's voice;
+    the message text itself stays in the interface language).
     """
 
     enabled: bool = False
     engine: str = "auto"
+    language: str = "auto"
     piper_model: str = ""
     kokoro_model: str = ""
     kokoro_voices: str = ""
@@ -411,6 +444,7 @@ class VoiceConfig:
         w = "voice"
         return cls(enabled=_get(raw, "enabled", False, _is_bool, w, problems),
                    engine=_get(raw, "engine", "auto", _choice(VOICE_ENGINES), w, problems),
+                   language=_get(raw, "language", "auto", _choice(LANGUAGES), w, problems),
                    piper_model=_get(raw, "piper_model", "", _is_str, w, problems),
                    kokoro_model=_get(raw, "kokoro_model", "", _is_str, w, problems),
                    kokoro_voices=_get(raw, "kokoro_voices", "", _is_str, w, problems),
@@ -491,6 +525,7 @@ class AppConfig:
                 wanted.update(ind.metrics)
         for panel in self.dashboard.panels:
             wanted.update(panel.metrics)
+        wanted.update(self.tray.curves_metrics)
         return [k for k in catalog.keys() if k in wanted]
 
     def copy(self) -> "AppConfig":

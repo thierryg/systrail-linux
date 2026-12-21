@@ -346,7 +346,9 @@ def kokoro_files(env, monkeypatch):
 
 def test_kokoro_paths_and_probe(env, monkeypatch, tmp_path):
     model, voices = KokoroSpeaker.model_paths(VoiceConfig(), env)
-    assert model.endswith("voices/kokoro-v1.0.onnx") and voices.endswith("voices/voices-v1.0.bin")
+    # Nothing downloaded yet: the installer's location (voices/kokoro/) is reported.
+    assert model.endswith("voices/kokoro/kokoro-v1.0.onnx")
+    assert voices.endswith("voices/kokoro/voices-v1.0.bin")
     custom = VoiceConfig(kokoro_model=str(tmp_path / "m.onnx"), kokoro_voices=str(tmp_path / "v"))
     assert KokoroSpeaker.model_paths(custom, env) == (str(tmp_path / "m.onnx"), str(tmp_path / "v"))
     monkeypatch.setattr(tts, "find_spec", lambda name: object())
@@ -509,3 +511,97 @@ def test_serialized_speaker_one_at_a_time():
     assert speaker.wait_idle(3)
     assert overlap == []
     speaker.close()
+
+
+# --- speech language (VoiceConfig.language) and installer voice folders ---------------------------
+@pytest.mark.parametrize("configured, ui, expected", [
+    ("auto", "fr", "fr"), ("ja", "fr", "ja"), ("", "de", "de"), ("xx", "ru", "ru"),
+    ("zh-Hant", "en", "zh-Hant"),
+])
+def test_speech_language(configured, ui, expected):
+    assert tts.speech_language(VoiceConfig(language=configured), ui) == expected
+
+
+def test_espeak_uses_voice_language_over_ui_language():
+    runner = FakeRunner({"espeak-ng": ""})
+    EspeakSpeaker(VoiceConfig(language="ko"), runner, language=lambda: "fr").say("x")
+    assert runner.calls[0][:3] == ("espeak-ng", "-v", "ko")
+
+
+def test_voice_language_change_applies_live_through_configure():
+    runner = FakeRunner({"espeak-ng": ""})
+    speaker = SerializedSpeaker(EspeakSpeaker(VoiceConfig(), runner, language=lambda: "fr"))
+    try:
+        speaker.say("un")
+        assert speaker.wait_idle()
+        speaker.configure(VoiceConfig(language="ja"))
+        speaker.say("ni")
+        assert speaker.wait_idle()
+        speaker.configure(VoiceConfig(language="auto"))
+        speaker.say("trois")
+        assert speaker.wait_idle()
+    finally:
+        speaker.close()
+    assert [call[2] for call in runner.calls] == ["fr", "ja", "fr"]
+
+
+def test_piper_say_uses_voice_language_model(env, no_modules):
+    make_voices(env, "fr_FR-siwis-medium.onnx", "fr_FR-siwis-medium.onnx.json",
+                "de_DE-thorsten-medium.onnx", "de_DE-thorsten-medium.onnx.json")
+    commands = []
+
+    def run_input(args, text, timeout):
+        commands.append(list(args))
+        with open(args[args.index("--output_file") + 1], "wb") as handle:
+            handle.write(b"")
+        raise TTSError("stop after recording the command")
+
+    speaker = PiperSpeaker(VoiceConfig(language="de"), FakeRunner({"piper": ""}), env=env,
+                           language=lambda: "fr", run_input=run_input)
+    with pytest.raises(TTSError):
+        speaker.say("Hallo")
+    assert commands[0][2].endswith("de_DE-thorsten-medium.onnx")
+
+
+def test_kokoro_uses_voice_language(kokoro_files):
+    module = FakeKokoroModule()
+    speaker = KokoroSpeaker(VoiceConfig(language="ja"), PlayRecorder(), env=kokoro_files,
+                            language=lambda: "fr", module_loader=lambda name: module)
+    speaker.say("こんにちは")
+    assert module.calls[0][1:] == ("jf_alpha", 1.0, "ja")
+
+
+def test_voice_search_dirs(env):
+    base = voices_dir(env)
+    assert tts.voice_search_dirs("kokoro", env) == [base, os.path.join(base, "kokoro")]
+
+
+def test_kokoro_files_found_in_installer_subfolder(env, monkeypatch):
+    folder = os.path.join(voices_dir(env), "kokoro")
+    os.makedirs(folder)
+    for name in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
+        open(os.path.join(folder, name), "w").close()
+    model, voices = KokoroSpeaker.model_paths(VoiceConfig(), env)
+    assert model == os.path.join(folder, "kokoro-v1.0.onnx")
+    assert voices == os.path.join(folder, "voices-v1.0.bin")
+    monkeypatch.setattr(tts, "find_spec", lambda name: object() if name == "kokoro_onnx" else None)
+    assert KokoroSpeaker.probe(VoiceConfig(), FakeRunner(), env)
+
+
+def test_kokoro_flat_layout_still_preferred(env):
+    make_voices(env, "kokoro-v1.0.onnx", "voices-v1.0.bin")
+    model, _voices = KokoroSpeaker.model_paths(VoiceConfig(), env)
+    assert model == os.path.join(voices_dir(env), "kokoro-v1.0.onnx")
+
+
+def test_available_engines_find_installer_layout_without_config(env, monkeypatch):
+    """Default lookup (empty model paths) finds voices/piper/ and voices/kokoro/."""
+    monkeypatch.setattr(tts, "find_spec", lambda name: object() if name == "kokoro_onnx" else None)
+    base = voices_dir(env)
+    for sub, names in (("piper", ("fr_FR-siwis-medium.onnx", "fr_FR-siwis-medium.onnx.json")),
+                       ("kokoro", ("kokoro-v1.0.onnx", "voices-v1.0.bin"))):
+        os.makedirs(os.path.join(base, sub))
+        for name in names:
+            open(os.path.join(base, sub, name), "w").close()
+    runner = FakeRunner({"piper": "", "espeak-ng": ""})
+    assert available_tts_engines(runner, VoiceConfig(), env) == ["piper", "kokoro", "espeak"]

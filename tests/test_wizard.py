@@ -55,10 +55,12 @@ PLATFORM = FallbackPlatform(distro_name="Debian GNU/Linux 12", desktop="gnome",
 DEFAULT_TRAY_METRICS = [k for _i, _l, keys in catalog.DEFAULT_INDICATORS for k in keys]
 
 
-def run(answers: Sequence[str] = (), config: Optional[AppConfig] = None, **kw) -> tuple:
+def run(answers: Sequence[str] = (), config: Optional[AppConfig] = None, ask_language=True,
+        ask_voice_language=True, **kw) -> tuple:
     script = Script(answers, **kw)
     cfg = config or AppConfig()
-    result = run_wizard(cfg, PLATFORM, script.ask, script.say)
+    result = run_wizard(cfg, PLATFORM, script.ask, script.say, ask_language=ask_language,
+                        ask_voice_language=ask_voice_language)
     return result, script
 
 
@@ -538,3 +540,93 @@ def test_main_unwritable_config_returns_2(tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x")
     assert wizard.main(["--non-interactive", "--config", str(blocker / "config.json")]) == 2
+
+
+# --- language given beforehand, voice language ----------------------------------------------------
+def test_language_question_skipped_when_given():
+    cfg = AppConfig()
+    cfg.language = "fr"
+    result, script = run(["1"], cfg, ask_language=False)
+    assert not any("Language [" in p or "Langue [" in p for p in script.prompts)
+    assert result.language == "fr"
+    assert [i.id for i in result.tray.indicators if i.enabled] == ["cpu"]   # "1" = indicators
+
+
+def test_voice_language_asked_when_voice_enabled():
+    n_colors = len(DEFAULT_TRAY_METRICS)
+    answers = ["", ""] + [""] * n_colors + ["", "", "y", "", "ja"]
+    result, script = run(answers)
+    assert result.voice.enabled and result.voice.language == "ja"
+    assert "Same as interface" in script.text and "日本語" in script.text
+    assert any(p.startswith("Voice language [Same as interface]") for p in script.prompts)
+
+
+def test_voice_language_by_number_default_and_invalid():
+    n_colors = len(DEFAULT_TRAY_METRICS)
+    base = ["", ""] + [""] * n_colors + ["", "", "y", ""]
+    result, _ = run(base + ["3"])                            # 1 auto, 2 en, 3 fr
+    assert result.voice.language == "fr"
+    result, _ = run(base + [""])
+    assert result.voice.language == "auto"
+    result, script = run(base + ["klingon", "KO"])
+    assert result.voice.language == "ko" and "Unknown choice: klingon" in script.text
+
+
+def test_voice_language_not_asked_without_voice_or_when_given():
+    n_colors = len(DEFAULT_TRAY_METRICS)
+    result, script = run(["", ""] + [""] * n_colors + ["", "", "n"])
+    assert not any(p.startswith("Voice language") for p in script.prompts)
+    cfg = AppConfig()
+    cfg.voice.language = "de"
+    result, script = run(["", ""] + [""] * n_colors + ["", "", "y", ""], cfg,
+                         ask_voice_language=False)
+    assert not any(p.startswith("Voice language") for p in script.prompts)
+    assert result.voice.language == "de"
+
+
+def test_summary_shows_voice_language():
+    cfg = AppConfig()
+    cfg.voice.enabled = True
+    assert "Voice language: Same as interface" in summarize(cfg)
+    cfg.voice.language = "ru"
+    assert "Voice language: Русский" in summarize(cfg)
+    cfg.voice.enabled = False
+    assert not any(line.startswith("Voice language") for line in summarize(cfg))
+
+
+def test_main_voice_language_flag(tmp_path):
+    path = tmp_path / "config.json"
+    assert wizard.main(["--non-interactive", "--config", str(path), "--language", "fr",
+                        "--voice-language", "ja"]) == 0
+    cfg = read_config(path)
+    assert cfg.language == "fr" and cfg.voice.language == "ja"
+    assert wizard.main(["--non-interactive", "--config", str(path),
+                        "--voice-language", "auto"]) == 0
+    assert read_config(path).voice.language == "auto"
+
+
+def test_main_invalid_voice_language_returns_2(tmp_path, capsys):
+    path = tmp_path / "config.json"
+    assert wizard.main(["--non-interactive", "--config", str(path), "--voice-language", "xx"]) == 2
+    assert not path.exists()
+
+
+def test_main_interactive_skips_questions_given_on_command_line(tmp_path, monkeypatch):
+    class FakeStdin:
+        def isatty(self):
+            return True
+    monkeypatch.setattr("sys.stdin", FakeStdin())
+    prompts = []
+    n_colors = len(DEFAULT_TRAY_METRICS)
+    answers = iter([""] + [""] * n_colors + ["", "", "y", ""] + [""] * 5)
+
+    def ask(prompt):
+        prompts.append(prompt)
+        return next(answers)
+    monkeypatch.setattr(wizard, "_input", ask)
+    path = tmp_path / "config.json"
+    assert wizard.main(["--config", str(path), "--language", "de", "--voice-language", "ko"]) == 0
+    cfg = read_config(path)
+    assert cfg.language == "de" and cfg.voice.language == "ko" and cfg.voice.enabled
+    assert not any("Sprache [" in p or "Language [" in p for p in prompts)
+    assert not any(p.startswith(("Voice language", "Sprachausgabe")) for p in prompts)

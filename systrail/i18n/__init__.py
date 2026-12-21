@@ -120,7 +120,16 @@ class Translator:
         self._listeners.append(listener)
 
     def tr(self, message: str, /, **params: object) -> str:
-        text = self.catalog(self._language).get(message, message)
+        return self.tr_in(self._language, message, **params)
+
+    def tr_in(self, language: str, message: str, /, **params: object) -> str:
+        """Translate ``message`` into ``language`` without changing the current language.
+
+        Used for text produced in another language than the interface's (spoken alerts in the
+        configured voice language). An unknown code yields the English source string.
+        """
+        code = language if language in LANGUAGES else DEFAULT_LANGUAGE
+        text = self.catalog(code).get(message, message)
         if params:
             try:
                 return text.format_map(_SafeDict(params))
@@ -142,6 +151,11 @@ def tr(message: str, /, **params: object) -> str:
     ``message`` is positional-only so that a placeholder may itself be named ``message``.
     """
     return _translator.tr(message, **params)
+
+
+def tr_in(language: str, message: str, /, **params: object) -> str:
+    """Translate ``message`` into ``language`` (module-level shortcut of :meth:`Translator.tr_in`)."""
+    return _translator.tr_in(language, message, **params)
 
 
 def N_(message: str) -> str:

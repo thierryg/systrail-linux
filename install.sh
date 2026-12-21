@@ -147,6 +147,7 @@ Environment (testing):
   SYSTRAIL_INSTALLED_PACKAGES  Space-separated list replacing the package database query
   SYSTRAIL_PYTHON         Same as --python
   SYSTRAIL_GNOME_RELOAD_TIMEOUT  Seconds to wait for GNOME Shell after a reload (default 15)
+  SYSTRAIL_GNOME_RELOAD_DELAY    Seconds before probing the reloaded shell (default 2)
   SYSTRAIL_START_CHECK_DELAY     Seconds before checking that SysTrail still runs (default 3)
   SYSTRAIL_FORCE_PROMPTS  1 = ask the questions even when stdin is not a terminal (answers
                           read from stdin, e.g. a pipe)
@@ -460,8 +461,7 @@ enable_epel() {
         debug "EPEL already enabled"
         return 0
     fi
-    note "$(t "On RHEL-like systems python3-qt5, espeak-ng and the desktop plugins come from EPEL")"
-    note "$(t "(Extra Packages for Enterprise Linux, maintained by the Fedora project).")"
+    note "$(t "On RHEL-like systems python3-qt5, espeak-ng and the desktop plugins come from EPEL (Extra Packages for Enterprise Linux, maintained by the Fedora project).")"
     if ! ask_yes_no "$(t "Enable the EPEL repository?")" y; then
         return 1
     fi
@@ -554,10 +554,8 @@ setup_rapl_access() {
     local user rule
     user="$(current_user)"
     note "$(t "RAPL energy counters give the CPU package / DRAM power draw (power.cpu, power.total).")"
-    note "$(t "Since the PLATYPUS fix (CVE-2020-8694, CVE-2020-8695) the kernel makes them readable by")"
-    note "$(t "root only. SECURITY NOTE: fine-grained energy readings can leak information through a")"
-    note "$(t "power side channel. Granting access is acceptable on a single-user workstation; it is")"
-    note "$(t "NOT recommended on shared, multi-user or multi-tenant hosts.")"
+    note "$(t "Since the PLATYPUS fix (CVE-2020-8694, CVE-2020-8695) the kernel makes them readable by root only.")"
+    note "$(t "SECURITY NOTE: fine-grained energy readings can leak information through a power side channel. Granting access is acceptable on a single-user workstation; it is NOT recommended on shared, multi-user or multi-tenant hosts.")"
     if [[ "${WANT_RAPL}" != yes ]] && ! ask_yes_no "$(t "Let '{user}' read the RAPL energy counters (udev rule + '{group}' group)?" user="${user}" group="${SYSTRAIL_GROUP}")" n; then
         info "$(t "RAPL access not granted (power metrics from batteries and GPUs still work)")"
         return 0
@@ -584,8 +582,7 @@ setup_drivetemp() {
         debug "drivetemp already loaded"
         return 0
     fi
-    note "$(t "SATA/SAS drive temperatures need the 'drivetemp' kernel module (NVMe drives report")"
-    note "$(t "their temperature without it).")"
+    note "$(t "SATA/SAS drive temperatures need the 'drivetemp' kernel module (NVMe drives report their temperature without it).")"
     if [[ "${WANT_DRIVETEMP}" != yes ]] && ! ask_yes_no "$(t "Load the drivetemp module now and at every boot?")" n; then
         info "$(t "drivetemp not loaded")"
         return 0
@@ -751,6 +748,7 @@ step_application() {
     fs_run mkdir -p "${BINDIR}"
     fs_run ln -sfn "${VENV_DIR}/bin/systrail" "${BINDIR}/systrail"
     manifest_add file "${BINDIR}/systrail"
+    install_launcher
 
     install_content "$(render_string "${SOURCE_DIR}/packaging/systrail.desktop.in" "BINDIR=${BINDIR}")" \
         "${DATADIR}/applications/systrail.desktop" 0644
@@ -951,8 +949,7 @@ install_xfce_applet() {
     }
     fs_run install -D -m 0755 "${src}" "${BINDIR}/systrail-genmon"
     manifest_add file "${BINDIR}/systrail-genmon"
-    NOTES+=("$(t "XFCE: right-click the panel > Panel > Add New Items... > Generic Monitor, then set")")
-    NOTES+=("  $(t "Command to '{command}', label off, period 2 s." command="${BINDIR}/systrail-genmon")")
+    NOTES+=("$(t "XFCE: right-click the panel > Panel > Add New Items... > Generic Monitor, then set Command to '{command}', label off, period 2 s." command="${BINDIR}/systrail-genmon")")
 }
 
 step_applet() {
@@ -1175,167 +1172,41 @@ rapl_group_effective() {
     id -nG 2>/dev/null | tr ' ' '\n' | grep -qxF -- "${SYSTRAIL_GROUP}"
 }
 
-# gnome_ext_loaded UUID - true when the running GNOME Shell knows the extension and reports it
-# ENABLED (GNOME 40-44) or ACTIVE (GNOME 45+).
-gnome_ext_loaded() {
-    have gnome-extensions || return 1
-    gnome-extensions info "$1" 2>/dev/null | grep -qiE '^[[:space:]]*State:[[:space:]]*(ENABLED|ACTIVE)'
-}
-
-# gnome_shell_ready - true when GNOME Shell answers on the session bus.
-gnome_shell_ready() {
-    have gdbus || return 1
-    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
-        --method org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1
-}
-
-# reload_gnome_shell - replace the running GNOME Shell (X11 only: windows stay open), wait for
-# the new instance on D-Bus, then enable the SysTrail and AppIndicator extensions and check that
-# SysTrail's is loaded. Return 1 on any failure (the caller falls back to a note).
-reload_gnome_shell() {
-    local timeout="${SYSTRAIL_GNOME_RELOAD_TIMEOUT:-15}" waited=0 uuid
-    info "$(t "Reloading GNOME Shell to load the extension (X11, windows stay open)…")"
-    if [[ "${DRY_RUN}" == 1 ]]; then
-        printf '[dry-run] setsid gnome-shell --replace >/dev/null 2>&1 </dev/null &\n'
-        printf '[dry-run] wait for org.gnome.Shell on the session bus (up to %s s)\n' "${timeout}"
-        run gnome-extensions enable "${GNOME_UUID}"
-        for uuid in "${APPINDICATOR_UUIDS[@]}"; do
-            run gnome-extensions enable "${uuid}"
-            break
-        done
-        return 0
-    fi
-    have gnome-shell && have setsid && have gnome-extensions || return 1
-    setsid gnome-shell --replace >/dev/null 2>&1 </dev/null &
-    disown || true
-    sleep 2                          # let the old instance hand over before probing the bus
-    until gnome_shell_ready && gnome-extensions info "${GNOME_UUID}" >/dev/null 2>&1; do
-        ((waited >= timeout)) && return 1
-        sleep 1
-        waited=$((waited + 1))
-    done
-    gnome-extensions enable "${GNOME_UUID}" 2>/dev/null || true
-    for uuid in "${APPINDICATOR_UUIDS[@]}"; do
-        if gnome_ext_present "${uuid}" && ! gnome_ext_enabled "${uuid}"; then
-            gnome-extensions enable "${uuid}" 2>/dev/null || true
-        fi
-    done
-    for ((waited = 0; waited < 5; waited++)); do
-        gnome_ext_loaded "${GNOME_UUID}" && return 0
-        sleep 1
-    done
-    return 1
-}
-
-# gnome_note - why and how to load the extension by hand.
-gnome_note() {
-    if [[ "${SESSION}" == wayland ]]; then
-        NOTES+=("$(t "GNOME on Wayland: log out and back in to load the SysTrail extension.")")
-    else
-        NOTES+=("$(t "GNOME on X11: press Alt+F2, type 'r' and Enter (or log out) to load the extension.")")
-    fi
-}
-
-# load_gnome_extension - make the extension installed by this run live: nothing to do when the
-# shell already runs it; on X11 reload the shell; on Wayland (a reload would end the session)
-# only explain that a new login is needed.
-load_gnome_extension() {
-    [[ "${GNOME_EXT_INSTALLED}" == 1 ]] || return 0
-    if gnome_ext_loaded "${GNOME_UUID}"; then
-        info "$(t "the SysTrail GNOME extension is already active")"
-        return 0
-    fi
-    if [[ "${SESSION}" != x11 || -z "${DISPLAY:-}" ]]; then
-        gnome_note
-        return 0
-    fi
-    if reload_gnome_shell; then
-        [[ "${DRY_RUN}" == 1 ]] || success "$(t "GNOME Shell reloaded: the SysTrail extension is active")"
-        return 0
-    fi
-    warn "$(t "could not reload GNOME Shell automatically")"
-    gnome_note
-}
-
-# rapl_note - the RAPL group only applies to programs started after the next login.
-rapl_note() {
-    NOTES+=("$(t "RAPL: the '{group}' group membership takes effect at your next login (restart SysTrail then to read the CPU power)." group="${SYSTRAIL_GROUP}")")
-}
-
-# pending_notes - notes for what the start step did not load (start declined or impossible).
+# pending_notes - what to do by hand when SysTrail is not started now (the launcher loads all
+# of this automatically otherwise).
 pending_notes() {
     if [[ "${RAPL_GROUP_ADDED}" == 1 ]] && ! rapl_group_effective; then
-        rapl_note
+        NOTES+=("$(t "RAPL: the '{group}' group membership takes effect at your next login (restart SysTrail then to read the CPU power)." group="${SYSTRAIL_GROUP}")")
     fi
     if [[ "${GNOME_EXT_INSTALLED}" == 1 ]]; then
-        gnome_note
-    fi
-}
-
-# start_command - the detached start command line, for sh -c (used through sg).
-start_command() {
-    printf 'setsid -f %q run >>%q 2>&1 </dev/null' "${BINDIR}/systrail" "${LOG_FILE}"
-}
-
-# launch_systrail - start the tray detached; through `sg GROUP` when the RAPL group was just
-# granted, so that the energy counters are readable without a new login.
-launch_systrail() {
-    local use_sg=0
-    if [[ "${RAPL_GROUP_ADDED}" == 1 ]] && ! rapl_group_effective; then
-        if have sg; then
-            use_sg=1
+        if [[ "${SESSION}" == wayland ]]; then
+            NOTES+=("$(t "GNOME on Wayland: log out and back in to load the SysTrail extension.")")
         else
-            rapl_note
+            NOTES+=("$(t "GNOME on X11: press Alt+F2, type 'r' and Enter (or log out) to load the extension.")")
         fi
     fi
-    if [[ "${DRY_RUN}" == 1 ]]; then
-        if [[ "${use_sg}" == 1 ]]; then
-            info "$(t "starting SysTrail with the '{group}' group active, so that the RAPL counters are readable now" group="${SYSTRAIL_GROUP}")"
-            printf '[dry-run] sg %s -c %q\n' "${SYSTRAIL_GROUP}" "$(start_command)"
-        else
-            printf '[dry-run] setsid -f %s run >>%s 2>&1 </dev/null\n' "${BINDIR}/systrail" "${LOG_FILE}"
-        fi
-        printf '[dry-run] check that SysTrail still runs after %s s\n' "${SYSTRAIL_START_CHECK_DELAY:-3}"
-        return 0
-    fi
-    if [[ "${use_sg}" == 1 ]]; then
-        info "$(t "starting SysTrail with the '{group}' group active, so that the RAPL counters are readable now" group="${SYSTRAIL_GROUP}")"
-        if sg "${SYSTRAIL_GROUP}" -c "$(start_command)"; then
-            NOTES+=("$(t "RAPL: other programs get the '{group}' group at your next login." group="${SYSTRAIL_GROUP}")")
-            check_started
-            return 0
-        fi
-        warn "$(t "sg failed; starting SysTrail without the new group")"
-        rapl_note
-    fi
-    if have setsid; then
-        setsid -f "${BINDIR}/systrail" run >>"${LOG_FILE}" 2>&1 </dev/null
-    else
-        nohup "${BINDIR}/systrail" run >>"${LOG_FILE}" 2>&1 </dev/null &
-        disown || true
-    fi
-    check_started
+    NOTES+=("$(t "Start or restart SysTrail at any time with: {command}" command="${BINDIR}/systrail-start")")
 }
 
-# check_started - after a short delay, verify that the tray process is alive; otherwise show
-# the end of its log and how to investigate.
-check_started() {
-    local pattern
-    sleep "${SYSTRAIL_START_CHECK_DELAY:-3}"
-    pattern="$(printf '%s' "${VENV_DIR}/bin/" | sed -e 's/[][\.*^$+?(){}|]/\\&/g')"
-    if pgrep -f -- "${pattern}(python[0-9.]* .*systrail|systrail) run" >/dev/null 2>&1 \
-        || pgrep -f -- "${BINDIR}/systrail run" >/dev/null 2>&1; then
-        success "$(t "SysTrail started (log: {log})" log="${LOG_FILE}")"
-        return 0
-    fi
-    error "$(t "SysTrail exited right after starting; end of {log}:" log="${LOG_FILE}")"
-    tail -n 15 -- "${LOG_FILE}" 2>/dev/null | sed 's/^/     /' >&2 || true
-    note "$(t "Run '{command}' in a terminal to see the error, or 'systrail doctor' for a diagnosis." command="${BINDIR}/systrail run")"
+# install_launcher - install load-and-start-systrail.sh with the libraries it sources under
+# APPDIR/launcher and link it as BINDIR/systrail-start (used by the autostart entry too).
+install_launcher() {
+    local dir="${APPDIR}/launcher" lib
+    fs_run install -D -m 0755 "${SOURCE_DIR}/load-and-start-systrail.sh" "${dir}/load-and-start-systrail.sh"
+    for lib in common.sh sensors.sh; do
+        fs_run install -D -m 0644 "${SOURCE_DIR}/scripts/lib/${lib}" "${dir}/scripts/lib/${lib}"
+    done
+    manifest_add dir "${dir}"
+    fs_run ln -sfn "${dir}/load-and-start-systrail.sh" "${BINDIR}/systrail-start"
+    manifest_add file "${BINDIR}/systrail-start"
 }
 
+# step_start - "Start SysTrail now?": the launcher does the loading (GNOME extension, RAPL group
+# through sg, liveness check). It runs from the source tree, so a dry run can plan it too.
 step_start() {
     section "$(t "Start")"
     local start=0
+    local -a args=(--prefix "${PREFIX}" --messages-language "${UI_LANGUAGE}")
     case "${START_NOW}" in
         yes) start=1 ;;
         no) start=0 ;;
@@ -1351,11 +1222,16 @@ step_start() {
         pending_notes
         return 0
     fi
-    # The shell first: the tray icons then register with the fresh AppIndicator host.
-    load_gnome_extension
-    run mkdir -p "${STATE_DIR}"
-    manifest_add dir "${STATE_DIR}"
-    launch_systrail
+    [[ "${SYSTEM_MODE}" == 1 ]] && args+=(--system)
+    [[ "${VERBOSE}" == 1 ]] && args+=(--verbose)
+    if [[ "${DRY_RUN}" == 1 ]]; then
+        args+=(--dry-run --assume-installed)
+        [[ "${GNOME_EXT_INSTALLED}" == 1 ]] && args+=(--assume-gnome-extension)
+        [[ "${RAPL_GROUP_ADDED}" == 1 ]] && args+=(--assume-group-member)
+    fi
+    if ! "${SOURCE_DIR}/load-and-start-systrail.sh" "${args[@]}"; then
+        warn "$(t "SysTrail could not be started; see the messages above")"
+    fi
 }
 
 # print_language_summary - the two language choices, at the end of the installation.

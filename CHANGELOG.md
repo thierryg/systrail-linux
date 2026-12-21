@@ -8,6 +8,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- Optional metric curves popup in the tray: one sparkline per metric (value, threshold, min/max),
+  from the **Metric curves** menu entry, a left click (`tray.click_action = "curves"`) or
+  `systrail curves`; metrics and time window configurable (`tray.curves_metrics`,
+  `tray.curves_window_s`).
+- Responsive dashboard: the grid drops columns on narrow windows (minimum 300 px per column),
+  panels keep their proportions and are moved, not recreated; narrow time series legends keep
+  only the last value.
 - `systrail inventory --window` and `systrail logs --window` open the corresponding window (in
   the running tray if there is one).
 - The running tray applies external configuration changes (`systrail config set/reset`, text

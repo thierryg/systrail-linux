@@ -94,6 +94,8 @@ def test_to_dict_drops_warnings():
     ({"dashboard": {"panels": {}}}, "dashboard.panels"),
     ({"beep": {"volume": 2}}, "beep.volume"),
     ({"voice": {"engine": "sam"}}, "voice.engine"),
+    ({"voice": {"language": "klingon"}}, "voice.language"),
+    ({"voice": {"language": 3}}, "voice.language"),
     ({"logs": {"files": "/var/log/syslog"}}, "logs.files"),
     ({"logs": {"min_priority": 9}}, "logs.min_priority"),
     ({"notifications": {"urgency": "panic"}}, "notifications.urgency"),
@@ -262,3 +264,17 @@ def test_xdg_paths_defaults_and_relative_values_ignored():
 
 def test_config_file_override():
     assert str(paths.config_file({"HOME": "/h", "SYSTRAIL_CONFIG": "/x/y.json"})) == "/x/y.json"
+
+
+def test_voice_language_default_and_round_trip():
+    assert AppConfig().voice.language == "auto"
+    for code in ("auto", "en", "fr", "zh-Hant", "ko"):
+        cfg = AppConfig.from_dict({"voice": {"language": code}})
+        assert cfg.voice.language == code and cfg.warnings == []
+        assert AppConfig.from_dict(json.loads(json.dumps(cfg.to_dict()))) == cfg
+
+
+def test_invalid_voice_language_falls_back_to_auto():
+    cfg = AppConfig.from_dict({"voice": {"language": "xx", "engine": "piper"}})
+    assert cfg.voice.language == "auto" and cfg.voice.engine == "piper"
+    assert any("voice.language" in w for w in cfg.warnings)

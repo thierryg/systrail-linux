@@ -2,10 +2,12 @@
 
 The wizard walks the user through the settings that matter on first run:
 
-1. the interface language (11 languages, native names),
+1. the interface language (11 languages, native names), skipped when ``--language`` is given
+   (the installer asks it first and passes it on),
 2. the indicators drawn in the system tray (the default ones plus any catalog metric),
 3. the color of every metric shown in the tray,
-4. the alert outputs (desktop notification, soft beep, synthesized voice and its engine);
+4. the alert outputs (desktop notification, soft beep, synthesized voice, its engine and the
+   language it speaks, the latter skipped when ``--voice-language`` is given);
    the answers set the global switches and the actions of every enabled threshold (see
    :func:`apply_alert_outputs`), so the defaults accepted as they are take effect,
 5. a summary and a confirmation.
@@ -317,6 +319,13 @@ def language_name(code: str) -> str:
     return LANGUAGES.get(code, code)
 
 
+def voice_language_name(code: str) -> str:
+    """Native name of a voice language (``auto`` = same as the interface)."""
+    if code == "auto":
+        return tr("Same as interface")
+    return LANGUAGES.get(code, code)
+
+
 def summarize(config: AppConfig) -> List[str]:
     """Lines of the configuration summary shown before saving."""
     yes, no = tr("yes"), tr("no")
@@ -331,6 +340,8 @@ def summarize(config: AppConfig) -> List[str]:
     lines.append(tr("Soft beep: {value}", value=yes if config.beep.enabled else no))
     if config.voice.enabled:
         lines.append(tr("Voice: {value}", value=f"{yes} ({config.voice.engine})"))
+        lines.append(tr("Voice language: {language}",
+                        language=voice_language_name(config.voice.language)))
     else:
         lines.append(tr("Voice: {value}", value=no))
     return lines
@@ -414,12 +425,16 @@ class Wizard:
     nothing is persisted here (``main`` saves the returned configuration).
     """
 
-    def __init__(self, config: AppConfig, platform: Any, ask: Ask, say: Say) -> None:
+    def __init__(self, config: AppConfig, platform: Any, ask: Ask, say: Say,
+                 ask_language: bool = True, ask_voice_language: bool = True) -> None:
         self.original = config
         self.platform = platform
         self._ask_raw = ask
         self.say = say
         self.config = config.copy()
+        #: False when the value was already chosen (command-line option, installer question).
+        self.ask_language = ask_language
+        self.ask_voice_language = ask_voice_language
 
     # -- prompt primitives ---------------------------------------------------------------------
     def ask(self, prompt: str) -> str:
@@ -475,6 +490,9 @@ class Wizard:
     # -- steps -----------------------------------------------------------------------------------
     def step_language(self) -> None:
         self.heading(0)
+        if not self.ask_language:
+            self.say(tr("Language: {language}", language=language_name(self.config.language)))
+            return
         codes = ["auto"] + list(LANGUAGES)
         for number, code in enumerate(codes, start=1):
             self.say(f"  {number:2d}. {language_name(code)}" + (f"  ({code})" if code != "auto" else ""))
@@ -567,7 +585,30 @@ class Wizard:
                 self.say(tr("Unknown choice: {choice}", choice=answer))
             else:
                 raise WizardAborted(tr("Too many invalid answers"))
+            if self.ask_voice_language:
+                cfg.voice.language = self.choose_voice_language(cfg.voice.language)
         apply_alert_outputs(cfg, notify, beep, voice, engine)
+
+    def choose_voice_language(self, current: str) -> str:
+        """Ask the language of spoken alerts; ``auto`` (same as the interface) is the first
+        choice and the default for a new configuration."""
+        codes = ["auto"] + list(LANGUAGES)
+        current = current if current in codes else "auto"
+        for number, code in enumerate(codes, start=1):
+            self.say(f"  {number:2d}. {voice_language_name(code)}"
+                     + (f"  ({code})" if code != "auto" else ""))
+        lookup = {c.lower(): c for c in codes}
+        for _attempt in range(MAX_ATTEMPTS):
+            answer = self.ask(tr("Voice language [{current}]: ",
+                                 current=voice_language_name(current)))
+            if not answer:
+                return current
+            if answer.isdigit() and 1 <= int(answer) <= len(codes):
+                return codes[int(answer) - 1]
+            if answer.lower() in lookup:
+                return lookup[answer.lower()]
+            self.say(tr("Unknown choice: {choice}", choice=answer))
+        raise WizardAborted(tr("Too many invalid answers"))
 
     def step_summary(self) -> bool:
         self.heading(4)
@@ -576,12 +617,15 @@ class Wizard:
         return self.ask_yes_no(tr("Save this configuration?"), True)
 
 
-def run_wizard(config: AppConfig, platform: Any, ask: Ask, say: Say) -> AppConfig:
+def run_wizard(config: AppConfig, platform: Any, ask: Ask, say: Say,
+               ask_language: bool = True, ask_voice_language: bool = True) -> AppConfig:
     """Run the interactive wizard and return the configuration chosen by the user.
 
-    ``config`` is not modified. Raise :class:`WizardAborted` when the user cancels.
+    ``config`` is not modified. ``ask_language`` / ``ask_voice_language`` False skip those
+    questions (the values were given on the command line). Raise :class:`WizardAborted` when
+    the user cancels.
     """
-    return Wizard(config, platform, ask, say).run()
+    return Wizard(config, platform, ask, say, ask_language, ask_voice_language).run()
 
 
 # --- command line --------------------------------------------------------------------------------
@@ -597,7 +641,11 @@ def build_parser() -> argparse.ArgumentParser:
                              "power) and/or metric keys (cpu.temperature)")
     parser.add_argument("--colors", metavar="LIST",
                         help="colors, e.g. cpu=#ff0000,memory=orange,network.tx=magenta")
-    parser.add_argument("--language", metavar="CODE", help="auto or a language code")
+    parser.add_argument("--language", metavar="CODE",
+                        help="auto or a language code (not asked again)")
+    parser.add_argument("--voice-language", metavar="CODE",
+                        help="language of spoken alerts: auto (same as the interface) or a "
+                             "language code (not asked again)")
     parser.add_argument("--alerts", metavar="LIST",
                         help="alert outputs: any of notify,beep,voice, or none")
     parser.add_argument("--voice-engine", choices=VOICE_ENGINES, help="text-to-speech engine")
@@ -614,6 +662,10 @@ def apply_options(config: AppConfig, args: argparse.Namespace) -> None:
         if args.language not in CONFIG_LANGUAGES:
             raise ValueError(tr("Unknown language: {language}", language=args.language))
         config.language = args.language
+    if args.voice_language:
+        if args.voice_language not in CONFIG_LANGUAGES:
+            raise ValueError(tr("Unknown language: {language}", language=args.voice_language))
+        config.voice.language = args.voice_language
     if args.metrics:
         apply_indicators(config, resolve_indicators(args.metrics, config))
     if args.colors:
@@ -652,7 +704,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if not sys.stdin.isatty():
                 print(tr("No terminal: use --non-interactive."), file=sys.stderr)
                 return 2
-            config = run_wizard(config, detect_platform_safe(), _input, print)
+            config = run_wizard(config, detect_platform_safe(), _input, print,
+                                ask_language=not args.language,
+                                ask_voice_language=not args.voice_language)
         store.save(config)
     except ValueError as exc:
         print(tr("Error: {message}", message=exc), file=sys.stderr)

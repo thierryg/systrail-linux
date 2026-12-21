@@ -19,7 +19,7 @@ from systrail.config.schema import PANEL_TYPES, AppConfig, DashboardConfig, Pane
 from systrail.core import catalog
 from systrail.i18n import N_, tr
 from systrail.ui.dashmodel import (DashboardEditError, DashboardModel, available_ranges,
-                                   clamp_range, layout_grid)
+                                   clamp_range, effective_columns, responsive_layout)
 from systrail.ui.qt import QtCore, QtGui, QtWidgets, exec_
 from systrail.ui.labels import family_name
 from systrail.ui.series import build_all
@@ -142,6 +142,8 @@ class DashboardWindow(QtWidgets.QWidget):
         self.model = DashboardModel(self._config.dashboard)
         self.panels: List[PanelWidget] = []
         self.theme: Theme = resolve_theme(self._config.theme)
+        self._effective = 0                  # columns currently laid out (responsive grid)
+        self.setMinimumSize(360, 320)
         self.resize(1280, 860)
         self._build()
         self.apply_config(self._config)
@@ -184,6 +186,8 @@ class DashboardWindow(QtWidgets.QWidget):
         self.grid.setContentsMargins(10, 10, 10, 10)
         self.grid.setSpacing(8)
         self.scroll.setWidget(self.grid_host)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.viewport().installEventFilter(self)
         layout.addWidget(self.scroll, 1)
 
     def retranslate(self) -> None:
@@ -225,24 +229,69 @@ class DashboardWindow(QtWidgets.QWidget):
         return int(data) if data else self.model.config.range_s
 
     def rebuild(self) -> None:
-        """Recreate the panel widgets from the model."""
+        """Recreate the panel widgets from the model, then lay them out for the current width."""
         for panel in self.panels:
             self.grid.removeWidget(panel)
             panel.setParent(None)
             panel.deleteLater()
         self.panels = []
-        dashboard = self.model.config
-        for col in range(8):
-            self.grid.setColumnStretch(col, 1 if col < dashboard.columns else 0)
-        for panel_cfg, row, col, span in layout_grid(dashboard.panels, dashboard.columns):
+        for panel_cfg in self.model.config.panels:
             widget = create_panel(panel_cfg, self.theme, self.grid_host)
             widget.edit_requested.connect(self.edit_panel_dialog)
             widget.remove_requested.connect(self.remove_panel)
             widget.move_requested.connect(self.move_panel)
-            self.grid.addWidget(widget, row, col, 1, span)
             self.panels.append(widget)
-        self.grid.setRowStretch(len(dashboard.panels) + 1, 1)
+        self._effective = 0
+        self.relayout()
         self.refresh(force=True)
+
+    # -- responsive grid -----------------------------------------------------------------------
+    def viewport_width(self) -> int:
+        """Width available to the grid (the window width while it is not shown yet)."""
+        if self.scroll.isVisible() and self.scroll.viewport().width() > 0:
+            return self.scroll.viewport().width()
+        return self.width()
+
+    @property
+    def effective_columns(self) -> int:
+        """Columns currently used (dashboard.columns on wide windows, fewer when narrow)."""
+        return self._effective
+
+    def relayout(self, force: bool = False) -> bool:
+        """Place the existing panel widgets for the current viewport width (no recreation).
+
+        Returns True when the grid changed. Called on every viewport resize; cheap when the
+        number of effective columns did not change.
+        """
+        dashboard = self.model.config
+        margins = self.grid.contentsMargins()
+        effective = effective_columns(dashboard.columns, self.viewport_width(),
+                                      spacing=self.grid.spacing(),
+                                      margins=margins.left() + margins.right())
+        if effective == self._effective and not force:
+            return False
+        self._effective = effective
+        for widget in self.panels:
+            self.grid.removeWidget(widget)
+        for col in range(8):
+            self.grid.setColumnStretch(col, 1 if col < effective else 0)
+        by_id = {w.config.id: w for w in self.panels}
+        last_row = 0
+        for panel_cfg, row, col, span in responsive_layout(dashboard.panels, dashboard.columns,
+                                                           effective):
+            widget = by_id.get(panel_cfg.id)
+            if widget is not None:
+                self.grid.addWidget(widget, row, col, 1, span)
+                last_row = max(last_row, row)
+        for row in range(self.grid.rowCount()):
+            self.grid.setRowStretch(row, 0)
+        self.grid.setRowStretch(last_row + 1, 1)
+        return True
+
+    def eventFilter(self, watched: object, event: object) -> bool:  # noqa: N802 - Qt API
+        if watched is self.scroll.viewport() and event.type() == QtCore.QEvent.Type.Resize:
+            self.relayout()
+        return super().eventFilter(watched, event)
 
     def set_edit_mode(self, enabled: bool) -> None:
         self.edit_button.setStyleSheet(checked_button_style(self.theme) if enabled else "")

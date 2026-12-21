@@ -168,6 +168,9 @@ DESCRIPTIONS: Dict[str, str] = {
     "tray.window_s": "Time window plotted by the `graph` style, in seconds.",
     "tray.show_threshold": "Draw the threshold as a dashed line in the icon.",
     "tray.blink_on_alert": "Blink the red border of an icon while one of its metrics is firing.",
+    "tray.click_action": "Left click on a tray icon: open the dashboard, or toggle the metric curves popup.",
+    "tray.curves_metrics": "Metrics of the curves popup, in catalog order; empty = every collected metric. Listed metrics are always collected.",
+    "tray.curves_window_s": "Time span of the curves popup sparklines, in seconds.",
     "dashboard.panels": "Ordered list of dashboard panels.",
     "dashboard.panels[].id": "Unique identifier of the panel.",
     "dashboard.panels[].title": "Panel title.",
@@ -292,6 +295,7 @@ def config_table() -> str:
              "tray.indicators[].id": ("string", "unique"), "dashboard.panels[].id": ("string", "unique"),
              "tray.indicators[].metrics": ("list of keys", "1–2 catalog keys"),
              "dashboard.panels[].metrics": ("list of keys", "1–8 catalog keys"),
+             "tray.curves_metrics": ("list of keys", "catalog keys"),
              "tray.indicators[].label": ("string", "≤ 8 characters")}
     order = list(DESCRIPTIONS)
     rows = ["| Key | Type | Default | Range / choices | Description |", "|---|---|---|---|---|"]

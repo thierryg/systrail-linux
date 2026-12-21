@@ -73,20 +73,43 @@ because Qt refuses to show an icon-less tray item.
 ### Menu and activation
 
 `TrayMenuBuilder.build(config, paused, menu)` fills one `QMenu` shared by all icons:
-**Dashboard** (bold, default action), **System inventory**, **Kernel and system logs**, an
+**Dashboard** (bold, default action), **Metric curves**, **System inventory**, **Kernel and system logs**, an
 **Indicators** submenu with one checkable entry per indicator, **Settings…**, **Pause
 monitoring** or **Resume monitoring**, **About SysTrail**, **Quit**. The menu is rebuilt when
 the configuration or the language changes.
 
 | Activation | Action |
 |---|---|
-| Left click (`Trigger`) or double click | Open or raise the dashboard |
+| Left click (`Trigger`) | Open or raise the dashboard, or toggle the metric curves popup when `tray.click_action` is `curves` |
+| Double click | Open or raise the dashboard |
 | Middle click | Open the settings |
 | Right click | Context menu (handled by the tray host) |
 
 On GNOME with the AppIndicator extension, and on some StatusNotifierItem hosts, a left click
 opens the menu instead of activating the icon. This is a host choice; the **Dashboard** menu
 entry is always available.
+
+### Metric curves popup
+
+Optional view of every metric as a curve, directly from the tray (`systrail/ui/popup.py`):
+
+![Metric curves popup](assets/screenshots/curves-popup.png)
+
+- `CurvesPopup` is a frameless `Qt.Popup` window: one `CurveRow` per metric with its color
+  swatch, label, current value (red when breaching), a sparkline (smooth line, gradient fill,
+  dashed threshold line) over `tray.curves_window_s`, and min/max. It closes on Escape, on a
+  click outside, or from its **Dashboard** and **⚙** (settings) buttons.
+- Metrics: `curve_keys()` returns `tray.curves_metrics` in catalog order, or every collected
+  metric when the list is empty, minus the metrics this machine cannot produce. The height
+  follows the number of rows up to 75 % of the screen, then the list scrolls.
+- Opening: the **Metric curves** tray menu entry, a left click when `tray.click_action` is
+  `curves` (Settings → Tray → *Metric curves in the tray*), or `systrail curves` (forwarded to
+  the running instance through the `curves` single-instance command).
+- Position: `popup_position()` places it under a top-bar icon or above a bottom-panel icon,
+  using the icon geometry when the tray host reports it (XEmbed) and the mouse cursor
+  otherwise, clamped to the available screen area.
+- Updates: refreshed at each poll while visible only; rebuilt by `apply_config()` when the
+  configuration or the language changes.
 
 ## Dashboard
 
@@ -128,6 +151,32 @@ into a `QImage` without a window, which the tests and the screenshot generator u
   immutable copies). The window applies it at once and calls `on_change(DashboardConfig)`,
   which is `SysTrailApp.save_dashboard()`. The configuration is saved and the `CONFIG`
   round trip applies it to the other components.
+
+### Responsive grid
+
+The dashboard adapts to the window width like a Grafana dashboard does:
+
+- `dashboard.columns` is the **maximum** number of grid columns, used on wide windows. The
+  columns actually used come from `effective_columns()` (`systrail/ui/dashmodel.py`): no column
+  is ever narrower than `MIN_COLUMN_WIDTH` (300 px), down to a single column.
+- `responsive_layout()` scales each panel width proportionally: a panel spanning 2 of 4
+  configured columns spans 1 of 2 effective columns; with one column every panel is full width.
+  The panel order never changes.
+- `DashboardWindow` watches the viewport size (event filter on the scroll area) and calls
+  `relayout()`, which moves the **existing** panel widgets in the `QGridLayout` (no widget is
+  recreated, so hover state and data stay) and does nothing when the number of effective
+  columns did not change. The horizontal scroll bar is disabled; panels scroll vertically.
+- Narrow time series panels keep only the "Last" value in their legend
+  (`legend_columns()`, below 340 px); gauges and stat panels scale their fonts to their size.
+- The toolbar moves the buttons that no longer fit into the Qt toolbar overflow menu; the
+  window can shrink to 360 × 320 px.
+
+| Viewport width | Columns (with `columns = 4`) |
+|---|---|
+| ≥ 1244 px | 4 |
+| 936 – 1243 px | 3 |
+| 628 – 935 px | 2 |
+| < 628 px | 1 |
 
 ### Themes
 
