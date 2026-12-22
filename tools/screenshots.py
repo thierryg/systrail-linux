@@ -493,7 +493,7 @@ def main(argv: List[str] = None) -> int:
         cfg = config.copy()
         cfg.theme = theme
         window = DashboardWindow(cfg, history, now=lambda: NOW, alert_keys=alerts)
-        grab(window, out / name, 1400, 1330)
+        grab(window, out / name, 1400, 810)
         window.close()
 
     from systrail.ui.settings import SettingsDialog

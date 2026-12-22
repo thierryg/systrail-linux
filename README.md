@@ -77,17 +77,34 @@ desktop notifications, soft beeps or synthesized speech (Piper, Kokoro or espeak
 
 ## Screenshots
 
-Screenshots live in [`docs/assets/screenshots`](docs/assets/screenshots/):
+### SysTrail
+
+The dashboard, with its tabs and live panels:
+
+![SysTrail dashboard](docs/assets/screenshots/dashboard.png)
+
+The tray indicators:
+
+![Tray indicators](docs/assets/screenshots/tray.png)
+
+### Configurator
+
+The settings dialog, *Metrics* page: enabled metrics, colors, thresholds and alert outputs:
+
+![Settings dialog, metrics page](docs/assets/screenshots/settings.png)
+
+### Other views
 
 | View | File |
 |---|---|
-| Tray indicators (GNOME, KDE, XFCE) | `docs/assets/screenshots/tray.png` |
-| Dashboard | `docs/assets/screenshots/dashboard.png` |
-| Metric curves popup (tray) | `docs/assets/screenshots/curves-popup.png` |
-| Settings: metrics, colors, thresholds | `docs/assets/screenshots/settings.png` |
-| Hardware and OS inventory | `docs/assets/screenshots/inventory.png` |
-| Kernel log and syslog viewer | `docs/assets/screenshots/logs.png` |
-| Setup wizard | `docs/assets/screenshots/wizard.png` |
+| Dashboard, light theme | [`dashboard-light.png`](docs/assets/screenshots/dashboard-light.png) |
+| Metric curves popup (tray) | [`curves-popup.png`](docs/assets/screenshots/curves-popup.png) |
+| Settings: general, tray, alerts, logs | [`settings-general.png`](docs/assets/screenshots/settings-general.png), [`settings-tray.png`](docs/assets/screenshots/settings-tray.png), [`settings-alerts.png`](docs/assets/screenshots/settings-alerts.png), [`settings-logs.png`](docs/assets/screenshots/settings-logs.png) |
+| Hardware and OS inventory | [`inventory.png`](docs/assets/screenshots/inventory.png) |
+| Kernel log and syslog viewer | [`logs.png`](docs/assets/screenshots/logs.png) |
+| Setup wizard (terminal) | [`wizard.png`](docs/assets/screenshots/wizard.png) |
+
+Except for the curves popup, `tools/screenshots.py` generates these images with sample data.
 
 ## Supported platforms
 
