@@ -41,7 +41,7 @@ from systrail.core.history import History
 from systrail.errors import SysTrailError
 from systrail.i18n import set_language, tr, translator
 from systrail.ui.alertstate import AlertTracker
-from systrail.ui.appletwatch import NativeAppletWatcher
+from systrail.ui.appletwatch import NativeAppletWatcher, icons_visible_at_start
 from systrail.ui.bridge import QtBridge
 from systrail.ui.configwatch import ConfigWatcher
 from systrail.ui.qt import QtCore, QtGui, QtWidgets, Signal, binding_info, exec_
@@ -262,13 +262,15 @@ class SysTrailApp(QtCore.QObject):
                               toggle_indicator=self.toggle_indicator,
                               toggle_pause=self.toggle_pause, about=self.about,
                               quit=self.qapp.quit)
+        # Native panel applet heartbeat (applet.json next to state.json): hide duplicates, from
+        # the very first icon on.
+        heartbeat = self.state_writer.path.with_name("applet.json")
         self.tray = TrayController(self.config, self.history, actions, icon_factory=icon_factory,
-                                   alerts=self.alert_messages, parent=self)
+                                   alerts=self.alert_messages, parent=self,
+                                   hidden=not icons_visible_at_start(self.config, heartbeat))
         self.notifier.tray = self.tray
-        # Native panel applet heartbeat (applet.json next to state.json): hide duplicates.
         self.applet_watcher = NativeAppletWatcher(
-            self.tray, lambda: self.config, self.state_writer.path.with_name("applet.json"),
-            parent=self)
+            self.tray, lambda: self.config, heartbeat, parent=self)
         self.log_follower: Any = None
         self.bridge.samples.connect(self.tray.refresh)
         self.bridge.samples.connect(self.windows.refresh)

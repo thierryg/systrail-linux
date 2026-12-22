@@ -83,6 +83,9 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Fixed
 
+- No more frozen, white duplicate tray icons on GNOME: when the native applet already runs,
+  SysTrail creates its tray icons hidden instead of showing then hiding them at startup, which
+  left ghosts in the AppIndicator extension.
 - The installer builds the virtual environment with `/usr/bin/python3` (`--python`,
   `SYSTRAIL_PYTHON`), not a Linuxbrew/pyenv `python3` found first in `PATH`, rebuilds a venv made
   by another interpreter, upgrades pip/setuptools, checks Qt with an offscreen `QApplication`

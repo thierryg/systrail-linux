@@ -28,6 +28,19 @@ log = logging.getLogger(__name__)
 CHECK_MS = 5000
 
 
+def icons_visible(config: Any, applet: Optional[str]) -> bool:
+    """Whether ``config`` wants the tray icons visible, given the active ``applet`` (or None)."""
+    return tray_icons_visible(getattr(config.tray, "native_applet", "auto"),
+                              applet is not None, bool(config.state_file))
+
+
+def icons_visible_at_start(config: Any, path: Union[str, Path],
+                           now: Optional[float] = None) -> bool:
+    """The same decision before the tray icons (and the watcher) exist."""
+    moment = time.time() if now is None else now
+    return icons_visible(config, fresh_applet(moment, path, HEARTBEAT_MAX_AGE_S))
+
+
 class NativeAppletWatcher(QtCore.QObject):
     """Periodically toggles :meth:`TrayController.set_hidden` from the applet heartbeat.
 
@@ -70,7 +83,6 @@ class NativeAppletWatcher(QtCore.QObject):
         if applet != self.applet:
             log.info("native panel applet: %s", applet or "none")
             self.applet = applet
-        visible = tray_icons_visible(getattr(config.tray, "native_applet", "auto"),
-                                     applet is not None, bool(config.state_file))
+        visible = icons_visible(config, applet)
         self.tray.set_hidden(not visible)
         return visible

@@ -161,6 +161,31 @@ def test_app_hides_tray_icons_while_applet_heartbeat_is_fresh(tmp_path, qapp):  
         app.shutdown()
 
 
+def test_app_never_shows_icons_when_applet_already_runs(tmp_path, qapp):  # noqa: F811
+    """Icons shown then hidden at startup stay as ghosts in the GNOME AppIndicator extension."""
+    from systrail.ui.app import SysTrailApp
+    shown = []
+
+    class RecordingIcon(FakeTrayIcon):
+        def show(self):
+            shown.append(self)
+            super().show()
+
+    writer = StateFileWriter(tmp_path / "run" / "state.json")
+    heartbeat = tmp_path / "run" / "applet.json"
+    write_heartbeat("gnome", heartbeat)
+    app = SysTrailApp(ConfigStore(tmp_path / "config.json"), qapp, services=QuietServices(),
+                      icon_factory=RecordingIcon, state_writer=writer, watch_config=False)
+    try:
+        app.applet_watcher.check()
+        assert app.tray.icons and app.tray.hidden and shown == []
+        heartbeat.unlink()                                    # applet disabled: icons come back
+        app.applet_watcher.check()
+        assert len(shown) == len(app.tray.icons)
+    finally:
+        app.shutdown()
+
+
 def test_settings_tray_page_native_applet_round_trip():
     from systrail.ui.settings import TrayPage
     page = TrayPage()

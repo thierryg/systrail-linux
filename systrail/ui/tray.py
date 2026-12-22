@@ -156,7 +156,7 @@ class TrayController(QtCore.QObject):
                  renderer: Optional[IconRenderer] = None,
                  now: Optional[Callable[[], float]] = None,
                  alerts: Optional[Callable[[], Dict[str, str]]] = None,
-                 parent: Optional["QtCore.QObject"] = None) -> None:
+                 parent: Optional["QtCore.QObject"] = None, hidden: bool = False) -> None:
         super().__init__(parent)
         self.config = config.copy()
         self.history = history
@@ -171,7 +171,9 @@ class TrayController(QtCore.QObject):
         self.blink_on = True
         # True while a native panel applet draws the indicators (see systrail.ui.appletwatch):
         # the icons then stay created but hidden, so showing them again is instantaneous.
-        self.hidden = False
+        # Set before the first icon is created: icons shown then hidden at once can stay as
+        # frozen ghosts in the GNOME AppIndicator extension.
+        self.hidden = bool(hidden)
         self.menu_builder = TrayMenuBuilder(actions)
         self.menu = self.menu_builder.build(self.config, self.paused)
         self._blink = QtCore.QTimer(self)

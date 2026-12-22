@@ -223,7 +223,9 @@ time. The applets therefore publish a heartbeat, `$XDG_RUNTIME_DIR/systrail/appl
   Plasma widget runs `systrail applet-heartbeat kde` every 5 s and `--remove` when it is
   destroyed; the genmon script writes it at each period. `pid` is optional.
 * `NativeAppletWatcher` (`ui/appletwatch.py`) reads it every 5 s (`QTimer`) and applies
-  `tray.native_applet` through `tray_icons_visible()` (`ui/heartbeat.py`):
+  `tray.native_applet` through `tray_icons_visible()` (`ui/heartbeat.py`). The same decision is
+  taken once before the icons are created (`icons_visible_at_start()`), so that they are never
+  shown then hidden at startup:
 
 | `tray.native_applet` | Heartbeat younger than 15 s | No heartbeat or older |
 |---|---|---|
