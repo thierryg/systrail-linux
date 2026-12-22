@@ -155,7 +155,7 @@ Unattended installation with your own indicators and colors:
    summary. Unsupported distributions are refused politely (override with `--distro`).
 2. **Distribution packages** (listed first, installed with `sudo` after confirmation): Python 3
    and venv, a Qt binding, libnotify tools, audio players, espeak-ng, pciutils, usbutils,
-   iproute2, and the desktop-specific package (AppIndicator extension on GNOME, genmon plugin on
+   iproute2, the disk tools (baobab, ncdu, bleachbit), and the desktop-specific package (AppIndicator extension on GNOME, genmon plugin on
    XFCE). On RHEL-like systems, EPEL can be enabled (CRB/PowerTools too) or Qt is taken from
    PyPI. Only packages that were *not* installed before are recorded for the uninstaller.
 3. **Sensor access** (optional, default *no*): read access to the RAPL energy counters for the

@@ -1231,7 +1231,8 @@ install_launcher() {
 step_start() {
     section "$(t "Start")"
     local start=0
-    local -a args=(--prefix "${PREFIX}" --messages-language "${UI_LANGUAGE}")
+    # --restart: an instance started before this installation still runs the previous code.
+    local -a args=(--restart --prefix "${PREFIX}" --messages-language "${UI_LANGUAGE}")
     case "${START_NOW}" in
         yes) start=1 ;;
         no) start=0 ;;

@@ -42,6 +42,7 @@ Packages are data, not code: `PKG_MAP["<distro>:<component>"]` in `scripts/lib/p
 | `sound` | `pulseaudio-utils alsa-utils` | `pipewire-utils alsa-utils` | `pipewire-utils alsa-utils` | `media-sound/alsa-utils` |
 | `tts` | `espeak-ng` | `espeak-ng` | `espeak-ng` (EPEL) | `app-accessibility/espeak-ng` |
 | `hwtools` | `pciutils usbutils iproute2` | `pciutils usbutils iproute` | `pciutils usbutils iproute` | `sys-apps/pciutils sys-apps/usbutils sys-apps/iproute2` |
+| `disktools` | `baobab ncdu bleachbit` | same | same (`ncdu`, `bleachbit`: EPEL) | `sys-apps/baobab sys-fs/ncdu sys-apps/bleachbit` |
 | `desktop-gnome` | `gnome-shell-extension-appindicator` | same | same (EPEL) | `gnome-extra/gnome-shell-extension-appindicator` |
 | `desktop-xfce` | `xfce4-genmon-plugin` | same | same (EPEL) | `xfce-extra/xfce4-genmon-plugin` |
 | `desktop-kde`, `desktop-lxde` | none (native tray) | none | none | none |
@@ -50,8 +51,8 @@ Packages are data, not code: `PKG_MAP["<distro>:<component>"]` in `scripts/lib/p
   packages on Debian 13+, Ubuntu 24.04+ and Linux Mint 22+, and PyQt5 on older releases.
   Fedora always uses PySide6. The application supports PySide6, PyQt6 and PyQt5 through
   `ui/qt.py`.
-* **EPEL.** On RHEL, `python3-qt5`, `espeak-ng`, the AppIndicator extension and genmon are in
-  EPEL. The installer offers to enable it: `epel-release`, plus CodeReady Builder on RHEL, CRB
+* **EPEL.** On RHEL, `python3-qt5`, `espeak-ng`, `ncdu`, `bleachbit`, the AppIndicator extension
+  and genmon are in EPEL. The installer offers to enable it: `epel-release`, plus CodeReady Builder on RHEL, CRB
   on rebuilds 9 or PowerTools on rebuilds 8. If EPEL is declined, those packages are dropped and PySide6 is
   installed from PyPI into the virtual environment.
 * **Only missing packages are installed.** Each package is queried first (`dpkg-query`,

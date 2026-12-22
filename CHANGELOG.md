@@ -8,6 +8,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- `install.sh` restarts a running SysTrail when it starts the new version, instead of leaving the
+  previous code running.
+- External tools on the dashboard tabs: Baobab, Nautilus, ncdu, BleachBit and GNOME Disks on
+  *Storage and network*, process, power and journal viewers on the other tabs. `install.sh`
+  installs `baobab`, `ncdu` and `bleachbit`.
+- Dashboard tab *System logs*: the log files present in `/var/log` (`syslog`, `messages`,
+  `kern.log`, `auth.log`, `secure`, `dmesg`, other `*.log` files, one level of subdirectories),
+  the selected one followed live with filters, pause and save; files the user cannot read are
+  greyed with the reason.
 - Optional metric curves popup in the tray: one sparkline per metric (value, threshold, min/max),
   from the **Metric curves** menu entry, a left click (`tray.click_action = "curves"`) or
   `systrail curves`; metrics and time window configurable (`tray.curves_metrics`,

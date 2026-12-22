@@ -192,6 +192,26 @@ See the [log source state machine](05-state-machines.md#log-source-thread) and t
 `LogFilter`. They are exported by `systrail.logs` for library use and tested, but the window
 uses the Qt model and proxy above.
 
+## Dashboard System logs tab
+
+The last tab of the dashboard, `LogFilesView` (`ui/logfiles_view.py`), reads the text files of
+`/var/log` directly, whatever `logs.source` is.
+
+* **File list.** `discover_log_files()` (`logs/files.py`) lists the files that exist on the
+  machine: the main logs first (`MAIN_LOGS`: `syslog`, `messages`, `kern.log`, `auth.log`,
+  `secure`, `dmesg`, …), then the other `*.log` files of `/var/log` and of its direct
+  subdirectories. Rotated, compressed and binary files are left out. The list is refreshed
+  every 10 s. Files the user cannot read are greyed; the tooltip names the group that can read
+  them, or says that only root can.
+* **Live view.** Only the selected file is followed, and only while the tab is visible, by a
+  `LogFollower` with one `RawFileSource`. This is `FileTailSource` (same rotation and truncation
+  handling) but each line is shown exactly as written, because these files have no common
+  format. The priority used by the color and the filter is guessed from the line.
+* **History.** Opening a file loads its last lines: `logs.backlog`, at least 1000, at most
+  `logs.max_lines` and 16 MiB.
+* The table, text/regex filter, priority filter, pause, auto-scroll, clear and save come from
+  `LogWindow`.
+
 ## Command line
 
 ```console

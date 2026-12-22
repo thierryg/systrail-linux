@@ -166,6 +166,23 @@ into a `QImage` without a window, which the tests and the screenshot generator u
   written before tabs existed are migrated on load: the default tabs are added, known panels
   go to their default tab, other panels to *Overview*, and the default panels of the new tabs
   are appended once.
+* **External tools.** A bar under the tabs starts programs related to the current tab
+  (`ui/tools.py`, table `TOOLS`). Programs run detached, without root privileges, and nothing
+  is cleaned without an action of the user in the program. Text programs open in the first
+  terminal emulator found.
+
+  | Tab | Programs |
+  |---|---|
+  | *Storage and network* | Baobab, Nautilus, ncdu and BleachBit (always shown; a message names the package when one is missing), GNOME Disks |
+  | *CPU and memory* | htop, nvtop, GNOME System Monitor |
+  | *Temperature and power* | GNOME Power Statistics |
+  | *System* | htop, GNOME System Monitor |
+  | *System logs* | GNOME Logs |
+
+  Except for the first four, a program is shown only when it is installed.
+* **System logs tab.** The last tab is fixed and is not stored in the configuration. It shows
+  the files of `/var/log` live, see [chapter 9](09-logs.md#dashboard-system-logs-tab). It
+  leaves the tab bar while the layout is edited.
 * **Grid.** `dashboard.columns` columns (4 by default). Each panel spans `width` columns (1 to
   4). `layout_grid()` flows the panels left to right and starts a new row when a panel does not
   fit.

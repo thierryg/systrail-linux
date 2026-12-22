@@ -15,15 +15,19 @@ import time
 from typing import Callable, Dict, List, Optional
 
 from systrail import APP_NAME
+from systrail.collectors.base import SysFS
 from systrail.config.schema import (PANEL_TYPES, AppConfig, DashboardConfig, DashboardTab,
                                     PanelConfig)
 from systrail.core import catalog
 from systrail.i18n import N_, tr
+from systrail.logs.files import LOG_DIR
+from systrail.ui import tools
 from systrail.ui.dashmodel import (DashboardEditError, DashboardModel, available_ranges,
                                    clamp_range, effective_columns, responsive_layout)
 from systrail.ui.qt import QtCore, QtGui, QtWidgets, exec_
 from systrail.ui.qt_i18n import translate_buttons
 from systrail.ui.labels import family_name
+from systrail.ui.logfiles_view import LogFilesView
 from systrail.ui.series import build_all
 from systrail.ui.theme import Theme, apply_theme, checked_button_style, resolve_theme
 from systrail.ui.widgets import PanelWidget, create_panel
@@ -35,6 +39,10 @@ PANEL_TYPE_NAMES: Dict[str, str] = {
     "timeseries": N_("Time series"), "gauge": N_("Gauge"), "stat": N_("Stat"),
     "bargauge": N_("Bar gauge"),
 }
+
+
+#: Tab bar id of the fixed "System logs" tab (not a dashboard tab: never saved nor edited).
+LOGS_TAB = tools.LOGS
 
 
 def range_label(seconds: int) -> str:
@@ -143,7 +151,7 @@ class DashboardWindow(QtWidgets.QWidget):
                  now: Optional[Callable[[], float]] = None,
                  alert_keys: Optional[Callable[[], List[str]]] = None,
                  on_change: Optional[Callable[[DashboardConfig], None]] = None,
-                 parent: object = None) -> None:
+                 parent: object = None, log_fs: Optional[SysFS] = None) -> None:
         super().__init__(parent)
         self.setObjectName("SysTrailWindow")
         self.setWindowFlag(Qt.WindowType.Window, True)
@@ -154,6 +162,8 @@ class DashboardWindow(QtWidgets.QWidget):
         self._on_change = on_change
         self.model = DashboardModel(self._config.dashboard)
         self.panels: List[PanelWidget] = []
+        self._log_fs = log_fs
+        self.logs_view: Optional[LogFilesView] = None      # created when first shown
         self.theme: Theme = resolve_theme(self._config.theme)
         self._effective = 0                  # columns currently laid out (responsive grid)
         self._built = False                  # apply_config() ran at least once
@@ -180,7 +190,8 @@ class DashboardWindow(QtWidgets.QWidget):
         bar.addWidget(spacer)
         self.add_button = QtWidgets.QPushButton()
         self.add_button.clicked.connect(self.add_panel_dialog)
-        bar.addWidget(self.add_button)
+        # The action keeps the button hidden when the toolbar is shown or laid out again.
+        self.add_action = bar.addWidget(self.add_button)
         self.columns = QtWidgets.QSpinBox()
         self.columns.setRange(1, 8)
         self.columns.valueChanged.connect(self._columns_changed)
@@ -214,6 +225,8 @@ class DashboardWindow(QtWidgets.QWidget):
         self.add_tab_button.clicked.connect(self.add_tab_dialog)
         tabs_row.addWidget(self.add_tab_button)
         layout.addLayout(tabs_row)
+        self.tools_bar = QtWidgets.QToolBar()              # overflow menu on narrow windows
+        layout.addWidget(self.tools_bar)
         # QShortcut lives in QtWidgets with Qt 5 and in QtGui with Qt 6.
         shortcut_class = getattr(QtWidgets, "QShortcut", None) or QtGui.QShortcut
         for seq, step in (("Ctrl+PgDown", 1), ("Ctrl+PgUp", -1), ("Ctrl+Tab", 1),
@@ -230,6 +243,7 @@ class DashboardWindow(QtWidgets.QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll.viewport().installEventFilter(self)
         layout.addWidget(self.scroll, 1)
+        self._layout = layout
 
     def retranslate(self) -> None:
         self.setWindowTitle(tr("{app} dashboard", app=APP_NAME))
@@ -258,6 +272,8 @@ class DashboardWindow(QtWidgets.QWidget):
         self.columns.setValue(self._config.dashboard.columns)
         self.columns.blockSignals(False)
         self.retranslate()
+        if self.logs_view is not None:
+            self.logs_view.apply_config(self._config)
         self.rebuild()
         self.set_edit_mode(self.edit_button.isChecked())
 
@@ -296,9 +312,75 @@ class DashboardWindow(QtWidgets.QWidget):
             bar.setTabData(index, tab.id)
             count = len(self.model.panels_of(tab.id))
             bar.setTabToolTip(index, tr("{count} panels", count=count))
+        if not self.edit_button.isChecked():
+            self._add_logs_tab()
         ids = [t.id for t in self.model.tabs]
-        bar.setCurrentIndex(ids.index(current) if current in ids else 0)
+        bar.setCurrentIndex(bar.count() - 1 if self.logs_shown
+                            else ids.index(current) if current in ids else 0)
         bar.blockSignals(False)
+
+    # -- system logs tab -----------------------------------------------------------------------
+    @property
+    def logs_shown(self) -> bool:
+        """True while the fixed "System logs" tab is the one displayed."""
+        return self.logs_view is not None and not self.logs_view.isHidden()
+
+    def _add_logs_tab(self) -> None:
+        index = self.tab_bar.addTab(tr("System logs"))
+        self.tab_bar.setTabData(index, LOGS_TAB)
+        self.tab_bar.setTabToolTip(index, LOG_DIR)
+
+    def _sync_logs_tab(self, editing: bool) -> None:
+        """The logs tab is last and fixed: it leaves the bar while the layout is edited."""
+        last = self.tab_bar.count() - 1
+        present = self.tab_bar.tabData(last) == LOGS_TAB
+        self.tab_bar.blockSignals(True)
+        if editing and present:
+            self.tab_bar.removeTab(last)
+        elif not editing and not present:
+            self._add_logs_tab()
+        self.tab_bar.blockSignals(False)
+
+    def show_logs(self, shown: bool = True) -> None:
+        """Switch between the panels and the live files of ``/var/log``."""
+        if shown == self.logs_shown:
+            return
+        if shown and self.logs_view is None:
+            self.logs_view = LogFilesView(self._config, fs=self._log_fs, parent=self)
+            self._layout.addWidget(self.logs_view, 1)
+        self.scroll.setVisible(not shown)
+        self.logs_view.setVisible(shown)
+        self.edit_button.setEnabled(not shown)
+        self.range.setEnabled(not shown)
+        self._fill_tools()
+
+    # -- external tools ------------------------------------------------------------------------
+    def _fill_tools(self) -> None:
+        """Show the external programs of the current tab (the bar is hidden without any)."""
+        for action in self.tools_bar.actions():
+            self.tools_bar.removeAction(action)
+            action.deleteLater()
+        shown = tools.tools_for(LOGS_TAB if self.logs_shown else self.current_tab)
+        for tool in shown:
+            action = self.tools_bar.addAction(tool.name)
+            action.setToolTip(tr(tool.description))
+            action.triggered.connect(lambda _checked=False, tool=tool: self.launch_tool(tool))
+        self.tools_bar.setVisible(bool(shown))
+
+    def launch_tool(self, tool: "tools.Tool") -> None:
+        """Start an external program; explain what is missing when it cannot start."""
+        try:
+            tools.start_detached(tools.command_for(tool))
+        except FileNotFoundError:
+            QtWidgets.QMessageBox.information(
+                self, tool.name,
+                tr("{program} is not installed. Install the '{package}' package of your "
+                   "distribution.", program=tool.name, package=tool.program))
+        except tools.NoTerminalError:
+            QtWidgets.QMessageBox.information(self, tool.name,
+                                              tr("No terminal emulator was found."))
+        except OSError as exc:
+            QtWidgets.QMessageBox.warning(self, tool.name, str(exc))
 
     def _same_layout(self, config: AppConfig) -> bool:
         """True when ``config`` only differs from the shown one by the current tab/range."""
@@ -317,6 +399,7 @@ class DashboardWindow(QtWidgets.QWidget):
         except DashboardEditError as exc:
             log.warning("%s", exc)
             return
+        self.show_logs(False)
         self._config.dashboard = dashboard
         ids = [t.id for t in dashboard.tabs]
         if self.tab_bar.currentIndex() != ids.index(tab_id):
@@ -335,8 +418,13 @@ class DashboardWindow(QtWidgets.QWidget):
 
     def _tab_changed(self, index: int) -> None:
         tab_id = self.tab_bar.tabData(index)
-        if tab_id and tab_id != self.current_tab:
+        if tab_id == LOGS_TAB:
+            self.show_logs()
+        elif tab_id and tab_id != self.current_tab:
             self.show_tab(tab_id)
+        elif tab_id:                         # back from the logs to the same panels
+            self.show_logs(False)
+            self.refresh(force=True)
 
     def _tab_moved(self, source: int, target: int) -> None:
         tab_id = self.tab_bar.tabData(target)
@@ -405,15 +493,17 @@ class DashboardWindow(QtWidgets.QWidget):
         if index < 0:
             return
         tab_id = self.tab_bar.tabData(index)
+        if tab_id == LOGS_TAB:
+            return
         menu = QtWidgets.QMenu(self)
         menu.addAction(tr("Rename tab"), lambda: self.rename_tab_dialog(tab_id))
         left = menu.addAction(tr("Move left"), lambda: self._move_tab_by(tab_id, -1))
         right = menu.addAction(tr("Move right"), lambda: self._move_tab_by(tab_id, 1))
         left.setEnabled(index > 0)
-        right.setEnabled(index < self.tab_bar.count() - 1)
+        right.setEnabled(index < len(self.model.tabs) - 1)
         menu.addSeparator()
         remove = menu.addAction(tr("Remove tab"), lambda: self.confirm_remove_tab(tab_id))
-        remove.setEnabled(self.tab_bar.count() > 1)
+        remove.setEnabled(len(self.model.tabs) > 1)
         menu.addAction(tr("Add tab"), self.add_tab_dialog)
         menu.popup(self.tab_bar.mapToGlobal(pos))
 
@@ -436,6 +526,7 @@ class DashboardWindow(QtWidgets.QWidget):
             widget.remove_requested.connect(self.remove_panel)
             widget.move_requested.connect(self.move_panel)
             self.panels.append(widget)
+        self._fill_tools()
         self._effective = 0
         self.relayout()
         self.refresh(force=True)
@@ -490,8 +581,10 @@ class DashboardWindow(QtWidgets.QWidget):
 
     def set_edit_mode(self, enabled: bool) -> None:
         self.edit_button.setStyleSheet(checked_button_style(self.theme) if enabled else "")
+        self.add_action.setVisible(enabled)
         self.add_button.setVisible(enabled)
         self.add_tab_button.setVisible(enabled)
+        self._sync_logs_tab(enabled)
         self.tab_bar.setMovable(enabled)
         self.tab_bar.setTabsClosable(enabled and self.tab_bar.count() > 1)
         self.columns_action.setVisible(enabled)
@@ -501,7 +594,7 @@ class DashboardWindow(QtWidgets.QWidget):
     # -- data ----------------------------------------------------------------------------------
     def refresh(self, samples: object = None, force: bool = False) -> None:
         """Rebuild every panel's series from the history (called at each poll)."""
-        if not force and not self.isVisible():
+        if not force and (not self.isVisible() or self.logs_shown):
             return
         end = self._now()
         start = end - self.range_s
@@ -516,6 +609,7 @@ class DashboardWindow(QtWidgets.QWidget):
 
     # -- edit operations -----------------------------------------------------------------------
     def _commit(self, dashboard: DashboardConfig) -> None:
+        self.show_logs(False)
         self._config.dashboard = dashboard
         self._fill_tabs()
         self.rebuild()

@@ -261,6 +261,8 @@ class FileTailSource(LogSource):
     """
 
     BLOCK = 65536
+    #: Most bytes read back for the backlog (a file without newlines must not fill the memory).
+    MAX_BACKLOG = 16 * 1024 * 1024
 
     def __init__(self, path: str, kind: str = KIND_SYSLOG, fs: Optional[SysFS] = None,
                  poll_interval: float = POLL_INTERVAL,
@@ -297,7 +299,8 @@ class FileTailSource(LogSource):
                     return []
                 data = b""
                 offset = end
-                while offset > 0 and data.count(b"\n") <= lines:
+                while (offset > 0 and data.count(b"\n") <= lines
+                       and len(data) < self.MAX_BACKLOG):
                     step = min(self.BLOCK, offset)
                     offset -= step
                     handle.seek(offset)

@@ -16,6 +16,8 @@
 #   sound         audio players for the soft beep (pw-play / paplay / aplay)
 #   tts           espeak-ng, the always-available text-to-speech fallback
 #   hwtools       lspci, lsusb, ip (hardware inventory and network details)
+#   disktools     disk usage and cleaning tools opened from the dashboard (Baobab, ncdu,
+#                 BleachBit)
 #   desktop-gnome AppIndicator/StatusNotifier support for GNOME Shell
 #   desktop-xfce  Generic Monitor (genmon) panel plugin
 #   desktop-kde   nothing extra (Plasma has a native StatusNotifier tray)
@@ -33,7 +35,7 @@ fi
 _SYSTRAIL_PACKAGES_SH=1
 
 # Components installed for every desktop, in installation order.
-PKG_COMPONENTS=(python venv qt qt-l10n notify sound tts hwtools)
+PKG_COMPONENTS=(python venv qt qt-l10n notify sound tts hwtools disktools)
 
 declare -gA PKG_MAP=(
     # --- Debian ---------------------------------------------------------------------------
@@ -47,6 +49,7 @@ declare -gA PKG_MAP=(
     [debian:sound]="pulseaudio-utils alsa-utils"
     [debian:tts]="espeak-ng"
     [debian:hwtools]="pciutils usbutils iproute2"
+    [debian:disktools]="baobab ncdu bleachbit"
     [debian:desktop-gnome]="gnome-shell-extension-appindicator"
     [debian:desktop-xfce]="xfce4-genmon-plugin"
     [debian:desktop-kde]=""
@@ -62,6 +65,7 @@ declare -gA PKG_MAP=(
     [ubuntu:sound]="pulseaudio-utils alsa-utils"
     [ubuntu:tts]="espeak-ng"
     [ubuntu:hwtools]="pciutils usbutils iproute2"
+    [ubuntu:disktools]="baobab ncdu bleachbit"
     [ubuntu:desktop-gnome]="gnome-shell-extension-appindicator"
     [ubuntu:desktop-xfce]="xfce4-genmon-plugin"
     [ubuntu:desktop-kde]=""
@@ -77,6 +81,7 @@ declare -gA PKG_MAP=(
     [linuxmint:sound]="pulseaudio-utils alsa-utils"
     [linuxmint:tts]="espeak-ng"
     [linuxmint:hwtools]="pciutils usbutils iproute2"
+    [linuxmint:disktools]="baobab ncdu bleachbit"
     [linuxmint:desktop-gnome]="gnome-shell-extension-appindicator"
     [linuxmint:desktop-xfce]="xfce4-genmon-plugin"
     [linuxmint:desktop-kde]=""
@@ -92,6 +97,7 @@ declare -gA PKG_MAP=(
     [fedora:sound]="pipewire-utils alsa-utils"
     [fedora:tts]="espeak-ng"
     [fedora:hwtools]="pciutils usbutils iproute"
+    [fedora:disktools]="baobab ncdu bleachbit"
     [fedora:desktop-gnome]="gnome-shell-extension-appindicator"
     [fedora:desktop-xfce]="xfce4-genmon-plugin"
     [fedora:desktop-kde]=""
@@ -107,6 +113,7 @@ declare -gA PKG_MAP=(
     [rhel:sound]="pipewire-utils alsa-utils"
     [rhel:tts]="espeak-ng"
     [rhel:hwtools]="pciutils usbutils iproute"
+    [rhel:disktools]="baobab ncdu bleachbit"
     [rhel:desktop-gnome]="gnome-shell-extension-appindicator"
     [rhel:desktop-xfce]="xfce4-genmon-plugin"
     [rhel:desktop-kde]=""
@@ -122,6 +129,7 @@ declare -gA PKG_MAP=(
     [gentoo:sound]="media-sound/alsa-utils"
     [gentoo:tts]="app-accessibility/espeak-ng"
     [gentoo:hwtools]="sys-apps/pciutils sys-apps/usbutils sys-apps/iproute2"
+    [gentoo:disktools]="sys-apps/baobab sys-fs/ncdu sys-apps/bleachbit"
     [gentoo:desktop-gnome]="gnome-extra/gnome-shell-extension-appindicator"
     [gentoo:desktop-xfce]="xfce-extra/xfce4-genmon-plugin"
     [gentoo:desktop-kde]=""
@@ -129,7 +137,8 @@ declare -gA PKG_MAP=(
 )
 
 # Packages that require EPEL on RHEL-like systems.
-EPEL_PACKAGES=(python3-qt5 espeak-ng gnome-shell-extension-appindicator xfce4-genmon-plugin)
+EPEL_PACKAGES=(python3-qt5 espeak-ng gnome-shell-extension-appindicator xfce4-genmon-plugin
+               ncdu bleachbit)
 
 
 # use_pyside6 DISTRO VERSION - true when the release ships the split python3-pyside6.* packages

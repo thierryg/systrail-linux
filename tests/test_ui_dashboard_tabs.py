@@ -146,7 +146,8 @@ def tab_titles(w):
 
 def test_tab_bar_lists_tabs_and_shows_current_panels():
     w = window()
-    assert tab_titles(w)[0] == "Overview" and w.tab_bar.count() == 5
+    assert tab_titles(w)[0] == "Overview" and w.tab_bar.count() == 6
+    assert tab_titles(w)[-1] == "System logs"          # fixed tab, not a dashboard tab
     assert [p.config.id for p in w.panels] == \
         [p.id for p in AppConfig().dashboard.panels_of("overview")]
 
@@ -169,9 +170,12 @@ def test_saved_current_tab_is_restored():
 def test_cycle_tab_wraps():
     w = window()
     w.cycle_tab(-1)
-    assert w.current_tab == "system"
+    assert w.logs_shown
+    w.cycle_tab(-1)
+    assert w.current_tab == "system" and not w.logs_shown
     w.cycle_tab(1)
-    assert w.current_tab == "overview"
+    w.cycle_tab(1)
+    assert w.current_tab == "overview" and not w.logs_shown
 
 
 def test_echoed_save_does_not_rebuild():
@@ -228,3 +232,98 @@ def test_panel_editor_offers_tabs():
     dialog.tab.setCurrentIndex(0)
     assert dialog.panel().tab == "overview"
     assert PanelEditorDialog(PanelConfig("p", "P", "stat", ["cpu.usage"], 1)).panel().tab == ""
+
+
+# --- external tools -----------------------------------------------------------------------
+def tool_names(w):
+    return [a.text() for a in w.tools_bar.actions()]
+
+
+def test_tools_follow_the_tab(monkeypatch):
+    from systrail.ui import tools
+    monkeypatch.setattr(tools.tools_for, "__defaults__", (lambda _program: None,))
+    w = window()
+    w.show()
+    assert tool_names(w) == [] and not w.tools_bar.isVisible()
+    w.show_tab("storage-network")
+    assert tool_names(w) == ["Baobab", "Nautilus", "ncdu", "BleachBit"]
+    assert w.tools_bar.isVisible()
+    monkeypatch.setattr(tools.tools_for, "__defaults__", (lambda program: "/bin/" + program,))
+    w.show_logs()
+    assert tool_names(w) == ["GNOME Logs"]
+    w.show_logs(False)
+    assert tool_names(w)[-1] == "GNOME Disks"
+    w.close()
+
+
+def test_tool_zones_are_default_tabs():
+    from systrail.ui import tools
+    ids = {t.id for t in AppConfig().dashboard.tabs} | {tools.LOGS}
+    assert {zone for tool in tools.TOOLS for zone in tool.zones} <= ids
+
+
+def test_tool_commands():
+    import os
+    from systrail.ui import tools
+    by_program = {t.program: t for t in tools.TOOLS}
+    home = os.path.expanduser("~")
+    everything = lambda program: "/bin/" + program  # noqa: E731
+    assert tools.command_for(by_program["baobab"], everything) == ["baobab"]
+    assert tools.command_for(by_program["nautilus"], everything) == \
+        ["nautilus", "--new-window", home]
+    konsole = {"ncdu", "konsole"}
+    assert tools.command_for(by_program["ncdu"], lambda p: p if p in konsole else None) == \
+        ["konsole", "-e", "ncdu", home]
+    with pytest.raises(tools.NoTerminalError):
+        tools.command_for(by_program["ncdu"], lambda p: p if p == "ncdu" else None)
+    with pytest.raises(FileNotFoundError):
+        tools.command_for(by_program["baobab"], lambda _p: None)
+
+
+def test_launch_tool_and_messages(monkeypatch):
+    from systrail.ui import dashboard, tools
+    started, messages = [], []
+    monkeypatch.setattr(dashboard.QtWidgets.QMessageBox, "information",
+                        lambda *args: messages.append(args[-1]))
+    monkeypatch.setattr(tools, "start_detached", started.append)
+    monkeypatch.setattr(tools, "command_for", lambda tool: [tool.program])
+    w = window()
+    w.show_tab("storage-network")
+    w.tools_bar.actions()[1].trigger()
+    assert started == [["nautilus"]] and not messages
+
+    def missing(tool):
+        raise FileNotFoundError(tool.program)
+    monkeypatch.setattr(tools, "command_for", missing)
+    w.tools_bar.actions()[0].trigger()
+    assert "'baobab'" in messages[0]
+
+    def no_terminal(tool):
+        raise tools.NoTerminalError(tool.program)
+    monkeypatch.setattr(tools, "command_for", no_terminal)
+    w.tools_bar.actions()[2].trigger()
+    assert "terminal" in messages[1] and len(started) == 1
+
+
+def test_start_detached_runs_in_its_own_session(tmp_path):
+    import os
+    import time
+    from systrail.ui import tools
+    out = tmp_path / "sid"
+    tools.start_detached(["sh", "-c", f"ps -o sid= -p $$ > {out}.tmp; mv {out}.tmp {out}"])
+    end = time.monotonic() + 5
+    while not out.exists() and time.monotonic() < end:
+        time.sleep(0.02)
+    assert int(out.read_text()) != os.getsid(0)
+
+
+def test_add_panel_button_stays_hidden_outside_edit_mode():
+    from systrail.ui.qt import QtWidgets
+    w = window()
+    w.show()
+    QtWidgets.QApplication.processEvents()
+    assert not w.add_button.isVisible()
+    w.edit_button.setChecked(True)
+    QtWidgets.QApplication.processEvents()
+    assert w.add_button.isVisible()
+    w.close()

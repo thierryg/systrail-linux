@@ -331,7 +331,7 @@ def test_already_installed_packages_are_skipped_and_not_recorded(env):
 
 def test_everything_installed_means_no_package_manager(env):
     from_list = ("python3 python3-venv python3-pip python3-pyqt5 python3-pyqt5.qtsvg qttranslations5-l10n libnotify-bin "
-                 "pulseaudio-utils alsa-utils espeak-ng pciutils usbutils iproute2")
+                 "pulseaudio-utils alsa-utils espeak-ng pciutils usbutils iproute2 baobab ncdu bleachbit")
     result = env.install(distro="debian-12", desktop="LXDE", installed=from_list)
     assert not any("apt-get" in line for line in dry_lines(result))
     assert "already installed" in result.stdout
@@ -758,6 +758,20 @@ def test_package_commands():
     assert bash_lib("pkg_remove_cmd apt a | paste -sd' '").stdout.strip() == "apt-get remove -y a"
     assert bash_lib("pkg_remove_cmd emerge x/y | paste -sd' '").stdout.strip() == \
         "emerge --ask=n --depclean x/y"
+
+
+@pytest.mark.parametrize("distro,version", [("debian", "12"), ("ubuntu", "24.04"),
+                                            ("linuxmint", "22"), ("fedora", "40"), ("rhel", "9")])
+def test_disk_tools_are_dependencies(distro, version):
+    packages = bash_lib(f'packages_for {distro} "{version}" kde').stdout.split()
+    assert {"baobab", "ncdu", "bleachbit"} <= set(packages)
+
+
+def test_disk_tools_on_gentoo_and_epel():
+    packages = bash_lib('packages_for gentoo "" kde').stdout.split()
+    assert {"sys-apps/baobab", "sys-fs/ncdu", "sys-apps/bleachbit"} <= set(packages)
+    assert bash_lib("is_epel_package ncdu && is_epel_package bleachbit").returncode == 0
+    assert bash_lib("is_epel_package baobab").returncode != 0
 
 
 def test_pkg_is_installed_override():
@@ -1333,6 +1347,23 @@ def test_gnome_extension_already_active_no_reload(env):
     assert not any("--replace" in line for line in dry_lines(result))
     assert "already active" in result.stdout
     assert "press Alt+F2" not in result.stdout
+
+
+def test_start_restarts_an_instance_running_the_previous_code(tmp_path):
+    # A dry run assumes that nothing runs, so step_start is called with a fake launcher; what
+    # --restart does is covered by test_launcher.py.
+    launcher = tmp_path / "load-and-start-systrail.sh"
+    launcher.write_text('#!/bin/sh\necho "launcher $*"\n')
+    launcher.chmod(0o755)
+    source = INSTALL.read_text()
+    body = source[source.index("\nstep_start() {"):]
+    body = body[:body.index("\n}\n") + 3]
+    script = (f"set -euo pipefail; section() {{ :; }}; t() {{ :; }}; has_graphical_session() {{ :; }}\n"
+              f"START_NOW=yes PREFIX=/p UI_LANGUAGE=en SYSTEM_MODE=0 VERBOSE=0 DRY_RUN=0\n"
+              f"GNOME_EXT_INSTALLED=0 SOURCE_DIR='{tmp_path}'\n{body}\nstep_start")
+    result = subprocess.run([BASH, "-c", script], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert "launcher --restart --prefix /p" in result.stdout
 
 
 def test_start_declined_keeps_notes_only(env):
