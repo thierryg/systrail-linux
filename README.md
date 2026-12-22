@@ -246,6 +246,7 @@ Once installed, start (or bring back) SysTrail at any time with the launcher, al
 systrail-start                # load the desktop integration if needed, then start detached
 systrail-start --dashboard    # start, or open the dashboard of the running instance
 systrail-start --restart      # stop the running instance and start again
+systrail-start --restart --dashboard   # the same, then open the dashboard (after an update)
 systrail-start --dry-run      # print the plan without doing anything
 systrail-start --yes          # also re-enable a disabled GNOME extension without asking
 ```
@@ -259,6 +260,23 @@ membership is not effective yet, rotates the log and verifies the process is sti
 Other options: `--foreground`, `--language CODE`, `--quiet`, `--prefix DIR`. The XDG autostart
 entry runs `systrail-start --quiet` (falling back to `systrail run` when the launcher is
 missing).
+
+### After an update: `systrail-start --restart --dashboard`
+
+A running SysTrail keeps the code it was started with. New files on disk (after
+`./install.sh` or a package update) are used only once it restarts: if a new tab or button does
+not appear, run this command. It stops the running instance, starts the installed version in
+the background and opens its dashboard.
+
+- **Kept**: the configuration, the dashboard layout and the last tab used.
+- **Lost**: the curves drawn so far, because the metric history is only in memory.
+- Without `--restart`, a running instance is not replaced: only its dashboard opens.
+- Without `--dashboard`, SysTrail restarts in the tray and no window opens.
+- Add `--dry-run` to see what would be done.
+
+`./install.sh` restarts the running instance itself when you answer yes to "Start SysTrail
+now?". Details and troubleshooting:
+[chapter 15](docs/15-installation-and-packaging.md#restarting-after-an-update).
 
 ## Uninstallation
 

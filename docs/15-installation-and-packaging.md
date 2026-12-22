@@ -262,7 +262,8 @@ start after it.
 
 `load-and-start-systrail.sh` holds the whole "load and start" logic, so it exists only once: the
 installer calls it for "Start SysTrail now?", the autostart entry runs it, and the user can run
-it at any time. It is installed as `<BINDIR>/systrail-start` with `scripts/lib/common.sh` and
+it at any time. The installer passes `--restart`, so that an instance started before the update
+does not keep running the previous code. It is installed as `<BINDIR>/systrail-start` with `scripts/lib/common.sh` and
 the catalogs in `<DATADIR>/launcher/`, recorded in the manifest and removed by `uninstall.sh`.
 
 | Step | Function | Behavior |
@@ -301,14 +302,64 @@ sequenceDiagram
     else GNOME on Wayland
         L-->>U: note: log out and back in once
     end
-    alt already running
+    alt already running, without --restart
         L->>S: open the dashboard (single-instance socket)
-    else not running
+    else not running, or --restart
+        opt an instance runs
+            L->>S: SIGTERM, then SIGKILL after 5 s
+        end
         L->>S: sg systrail -c "systrail run" or setsid systrail run
         L->>L: sleep 3 s, process still alive?
         L-->>U: started (log path) or end of the log
+        opt --dashboard
+            L->>S: open the dashboard (single-instance socket)
+        end
     end
 ```
+
+### Restarting after an update
+
+```bash
+systrail-start --restart --dashboard
+```
+
+Python loads the code when the process starts, so a running tray ignores the files installed
+later. This command replaces it:
+
+1. The launcher makes its usual checks (installation, session, GNOME extension, sensors). If
+   the installation is broken, it stops here and the running instance is left alone.
+2. `--restart`: `stop_instance` finds the SysTrail processes of the current user, sends
+   `SIGTERM`, waits up to 5 s, then sends `SIGKILL`. When nothing runs, this step does nothing.
+3. `start_tray` moves the previous log to `systrail.log.1`, starts `systrail run` detached from
+   the terminal and checks that it is still alive after 3 s. With the GNOME extension, it also
+   waits up to 12 s for its heartbeat.
+4. `--dashboard`: `systrail dashboard` asks the new instance to open its window.
+
+| Command | SysTrail already runs | SysTrail does not run |
+|---|---|---|
+| `systrail-start` | Opens the dashboard, same process | Starts in the tray |
+| `systrail-start --dashboard` | Opens the dashboard, same process | Starts and opens the dashboard |
+| `systrail-start --restart` | New process, no window | Starts in the tray |
+| `systrail-start --restart --dashboard` | New process, opens the dashboard | Starts and opens the dashboard |
+
+The configuration, the dashboard layout and the last tab are read again from
+`~/.config/systrail/config.json`. The metric history is only in memory, so the curves start
+empty.
+
+If something goes wrong:
+
+* `systrail-start --restart --dashboard --dry-run` prints the PID that would be stopped and the
+  commands, without running them.
+* The log is `~/.local/state/systrail/systrail.log`; the one of the previous run is
+  `systrail.log.1`.
+* `systrail-start --restart --foreground` keeps SysTrail attached to the terminal and shows its
+  messages (`--dashboard` has no effect with it).
+* `ps -o pid,lstart,args -C systrail,python,python3 | grep systrail` shows when the running
+  process was started: a date before the update means the previous code.
+* `systrail-start: command not found`: use `~/.local/bin/systrail-start`, or add
+  `~/.local/bin` to `PATH`.
+* With the systemd user unit, use `systemctl --user restart systrail`, then
+  `systrail dashboard`, so that systemd keeps managing the process.
 
 ## Setup wizard
 

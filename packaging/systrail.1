@@ -66,6 +66,15 @@ loaded yet; on Wayland it asks to log out once), reminds to load \fBdrivetemp\fR
 (\fBsg\fR) when the RAPL permission was just granted, and checks that it is still running
 after 3 seconds (otherwise the end of the log is printed); with the GNOME extension active it
 also waits for the extension's heartbeat (\fI$XDG_RUNTIME_DIR/systrail/applet.json\fR).
+.PP
+After an update, a running instance keeps the previous code until it restarts. To stop it, start
+the installed version and open its dashboard:
+.PP
+.RS
+.B systrail\-start \-\-restart \-\-dashboard
+.RE
+.PP
+The configuration is kept; the metric history, only in memory, starts empty.
 .SH FILES
 .TP
 .I ~/.config/systrail/config.json
