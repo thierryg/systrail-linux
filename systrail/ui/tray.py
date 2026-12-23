@@ -28,6 +28,7 @@ from systrail.ui.qt import QtCore, QtGui, QtWidgets
 from systrail.ui.render import IconModel, IconRenderer, theme_for_panel
 from systrail.ui.series import Series, build_series, top_details
 from systrail.ui.theme import Theme, resolve_theme
+from systrail.ui.trayicon import PanelTrayIcon
 
 log = logging.getLogger(__name__)
 Qt = QtCore.Qt
@@ -134,8 +135,8 @@ def tooltip_text(indicator: IndicatorConfig, series: List[Series], window_s: flo
     return "\n".join(lines)
 
 
-def default_icon_factory() -> "QtWidgets.QSystemTrayIcon":
-    return QtWidgets.QSystemTrayIcon()
+def default_icon_factory() -> PanelTrayIcon:
+    return PanelTrayIcon()
 
 
 def icon_theme(requested: str = "auto") -> Theme:
@@ -171,8 +172,8 @@ class TrayController(QtCore.QObject):
         self.blink_on = True
         # True while a native panel applet draws the indicators (see systrail.ui.appletwatch):
         # the icons then stay created but hidden, so showing them again is instantaneous.
-        # Set before the first icon is created: icons shown then hidden at once can stay as
-        # frozen ghosts in the GNOME AppIndicator extension.
+        # Set before the first icon is created: icons that must not be seen are never
+        # registered with the panel.
         self.hidden = bool(hidden)
         self.menu_builder = TrayMenuBuilder(actions)
         self.menu = self.menu_builder.build(self.config, self.paused)

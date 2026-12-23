@@ -9,6 +9,10 @@ reads it every :data:`CHECK_MS` milliseconds and applies ``tray.native_applet``:
 ``always``  never show the tray icons (the applet is the only view);
 ``never``   always show the tray icons.
 
+GNOME Shell disables its extensions while the screen is locked: the heartbeat disappears, and so
+does the tray host (AppIndicator extension). The icons then stay hidden, otherwise they would be
+registered next to the applet at each unlock.
+
 The check is a single small file read, done in the GUI thread.
 """
 
@@ -21,6 +25,7 @@ from typing import Any, Callable, Optional, Union
 
 from systrail.ui.heartbeat import HEARTBEAT_MAX_AGE_S, fresh_applet, tray_icons_visible
 from systrail.ui.qt import QtCore
+from systrail.ui.trayicon import tray_host_present
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +65,8 @@ class NativeAppletWatcher(QtCore.QObject):
         self.path = Path(path)
         self._now = now or time.time
         self.applet: Optional[str] = None
+        self._last_applet: Optional[str] = None
+        self._locked = False
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(CHECK_MS)
         self._timer.timeout.connect(self.check)
@@ -83,6 +90,24 @@ class NativeAppletWatcher(QtCore.QObject):
         if applet != self.applet:
             log.info("native panel applet: %s", applet or "none")
             self.applet = applet
+        suspended = self._shell_suspended(applet)
         visible = icons_visible(config, applet)
+        if suspended and config.tray.native_applet != "never" and config.state_file:
+            visible = False
         self.tray.set_hidden(not visible)
         return visible
+
+    def _shell_suspended(self, applet: Optional[str]) -> bool:
+        """True while GNOME Shell has its extensions disabled (locked screen).
+
+        Stays True for one more check once the tray host is back, since the applet may restart
+        slightly after it.
+        """
+        if applet is not None:
+            self._last_applet = applet
+            self._locked = False
+            return False
+        if self._last_applet != "gnome":
+            return False
+        was_locked, self._locked = self._locked, tray_host_present() is False
+        return self._locked or was_locked

@@ -225,7 +225,9 @@ time. The applets therefore publish a heartbeat, `$XDG_RUNTIME_DIR/systrail/appl
 * `NativeAppletWatcher` (`ui/appletwatch.py`) reads it every 5 s (`QTimer`) and applies
   `tray.native_applet` through `tray_icons_visible()` (`ui/heartbeat.py`). The same decision is
   taken once before the icons are created (`icons_visible_at_start()`), so that they are never
-  shown then hidden at startup:
+  shown then hidden at startup. While GNOME is locked (no applet and no tray host) the icons stay
+  hidden. `PanelTrayIcon` (`ui/trayicon.py`) closes the D-Bus connection of a hidden icon, which
+  Qt 5 leaves open and which the AppIndicator extension would keep showing:
 
 | `tray.native_applet` | Heartbeat younger than 15 s | No heartbeat or older |
 |---|---|---|

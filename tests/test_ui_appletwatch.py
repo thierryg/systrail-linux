@@ -21,6 +21,14 @@ from ui_helpers import qapp  # noqa: E402,F401
 pytestmark = pytest.mark.usefixtures("qapp")
 
 
+@pytest.fixture(autouse=True)
+def tray_host(monkeypatch):
+    """Tray host presence seen by the watcher (never the real session bus)."""
+    host = {"present": True}
+    monkeypatch.setattr("systrail.ui.appletwatch.tray_host_present", lambda: host["present"])
+    return host
+
+
 class Clock:
     def __init__(self, now=NOW):
         self.now = now
@@ -98,6 +106,44 @@ def test_auto_shows_icons_when_heartbeat_removed(tmp_path):
     assert watcher.check() is True and visible(icons)
 
 
+def test_locked_screen_does_not_register_the_icons(tmp_path, tray_host):
+    """GNOME disables the applet and the tray host while locked, and restores both at unlock."""
+    watcher, ctrl, icons, _, path, _ = watcher_for(tmp_path)
+    write_heartbeat("gnome", path, FakeClock(NOW))
+    watcher.check()
+    path.unlink()
+    tray_host["present"] = False                              # locked
+    assert watcher.check() is False and watcher.check() is False and not visible(icons)
+    tray_host["present"] = True                               # unlocked, applet not back yet
+    assert watcher.check() is False and not visible(icons)
+    write_heartbeat("gnome", path, FakeClock(NOW))
+    assert watcher.check() is False and not visible(icons)
+    path.unlink()                                             # applet disabled by the user
+    assert watcher.check() is True and visible(icons)
+
+
+def test_applet_not_back_after_unlock_shows_the_icons(tmp_path, tray_host):
+    watcher, ctrl, icons, _, path, _ = watcher_for(tmp_path)
+    write_heartbeat("gnome", path, FakeClock(NOW))
+    watcher.check()
+    path.unlink()
+    tray_host["present"] = False
+    watcher.check()
+    tray_host["present"] = True
+    assert watcher.check() is False
+    assert watcher.check() is True and visible(icons)
+
+
+@pytest.mark.parametrize("applet, present", [("xfce", False), ("gnome", None)])
+def test_icons_shown_when_no_lock_can_be_told(tmp_path, tray_host, applet, present):
+    watcher, ctrl, icons, _, path, _ = watcher_for(tmp_path)
+    write_heartbeat(applet, path, FakeClock(NOW))
+    watcher.check()
+    path.unlink()
+    tray_host["present"] = present
+    assert watcher.check() is True and visible(icons)
+
+
 def test_auto_keeps_icons_without_state_file(tmp_path):
     watcher, ctrl, icons, clock, path, _ = watcher_for(tmp_path, state_file=False)
     write_heartbeat("gnome", path, FakeClock(NOW))
@@ -162,7 +208,7 @@ def test_app_hides_tray_icons_while_applet_heartbeat_is_fresh(tmp_path, qapp):  
 
 
 def test_app_never_shows_icons_when_applet_already_runs(tmp_path, qapp):  # noqa: F811
-    """Icons shown then hidden at startup stay as ghosts in the GNOME AppIndicator extension."""
+    """Icons that must not be seen are never registered with the panel."""
     from systrail.ui.app import SysTrailApp
     shown = []
 
