@@ -8,12 +8,15 @@ contract in ``docs/dev/CONTRACTS.md``)::
      "metrics": {"cpu.usage": {"value": 12.5, "text": "12 %", "short": "CPU",
                                 "label": "Utilisation CPU", "color": "#3b82f6", "alert": false,
                                 "compact": "12%", "unit": "percent", "max": 100.0,
-                                "threshold": 90.0,
+                                "threshold": 90.0, "threshold_line": 90.0,
                                 "history": [10.2, 11, null, 12.5],
                                 "min_text": "10 %", "max_text": "13 %"}},
      "indicators": [{"id": "cpu", "label": "CPU", "metrics": ["cpu.usage"], "style": "graph",
                      "enabled": true, "show_value": true}],
      "alerts": [{"key": "cpu.temperature", "message": "..."}]}
+
+``threshold`` is null when the alert of the metric is disabled; ``threshold_line`` always holds the
+configured limit: applets draw it when it falls inside the scale, without stretching the scale.
 
 Version 2 only adds keys to version 1, so version 1 readers keep working. ``history`` (at most
 :data:`HISTORY_POINTS` values over ``tray.window_s``, oldest first, ``null`` for gaps, three
@@ -170,6 +173,7 @@ def build_state(config: Any, samples: Mapping[str, Sample], alerts: Iterable[Any
             "unit": spec.unit.value,
             "max": float(spec.maximum) if spec.maximum is not None else None,
             "threshold": round_sig(threshold.value, 6) if threshold.enabled else None,
+            "threshold_line": round_sig(threshold.value, 6),
         }
         if key in plotted:
             entry.update(_history_fields(history, key, spec.unit, float(timestamp), window_s,

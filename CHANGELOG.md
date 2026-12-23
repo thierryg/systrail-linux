@@ -8,6 +8,11 @@ All notable changes to this project are documented in this file. The format foll
 
 ### Added
 
+- The threshold is drawn as a thin solid red line on every graph (dashboard panels including *Stat*
+  sparklines and gauges, tray icons, curves popup, GNOME, KDE and XFCE applets). A threshold whose
+  alert is disabled is drawn too when it falls inside the scale, without stretching the scale.
+- About box: license, copyright and link to the Git repository; also opened by the **ⓘ** button of
+  the dashboard toolbar.
 - `install.sh` restarts a running SysTrail when it starts the new version, instead of leaving the
   previous code running.
 - External tools on the dashboard tabs: Baobab, Nautilus, ncdu, BleachBit and GNOME Disks on

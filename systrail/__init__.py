@@ -20,3 +20,6 @@ The package is layered so that everything except :mod:`systrail.ui` works withou
 __version__ = "1.0.0"
 APP_ID = "systrail"
 APP_NAME = "SysTrail"
+APP_URL = "https://github.com/thierryg/systrail-linux"
+APP_LICENSE = "MIT"
+APP_COPYRIGHT = "Copyright (c) 2026 Thierry GAYET"

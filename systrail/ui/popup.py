@@ -2,7 +2,7 @@
 
 Optional view (``tray.click_action = "curves"``, or the "Metric curves" menu entry): a compact,
 frameless, always-on-top panel opened from the tray icon, listing every selected metric with its
-color, current value, a mini time series (smooth line, gradient fill, dashed threshold line) and
+color, current value, a mini time series (smooth line, gradient fill, thin red threshold line) and
 min/max over ``tray.curves_window_s``. Rows turn red when the last value breaches the threshold.
 The popup closes on Escape, on a click outside (``Qt.Popup`` semantics) or from its buttons.
 
@@ -20,8 +20,9 @@ from systrail.config.schema import AppConfig
 from systrail.core import catalog
 from systrail.core.units import format_value
 from systrail.i18n import tr
-from systrail.ui.render import (ALERT_COLOR, antialias, area_path, dashed_pen, draw_text,
-                                map_points, qcolor, smooth_path, vertical_gradient)
+from systrail.ui.render import (ALERT_COLOR, antialias, area_path, draw_text,
+                                draw_threshold_line, map_points, qcolor, smooth_path,
+                                vertical_gradient)
 from systrail.ui.series import Series, build_series, scale_max
 from systrail.ui.qt import QtCore, QtGui, QtWidgets, Signal
 from systrail.ui.theme import Theme, apply_theme, resolve_theme
@@ -139,10 +140,6 @@ class CurveRow(QtWidgets.QWidget):
             return
         top = s.maximum if s.maximum else scale_max([s])
         points = map_points(s.points, self.start, self.end, top, plot.adjusted(2, 3, -2, -2))
-        if s.threshold is not None and top > 0 and 0 <= s.threshold.value <= top:
-            y = plot.bottom() - 2 - s.threshold.value / top * (plot.height() - 5)
-            painter.setPen(dashed_pen(ALERT_COLOR, 1.0, 200))
-            painter.drawLine(QtCore.QPointF(plot.left() + 2, y), QtCore.QPointF(plot.right() - 2, y))
         if len(points) >= 2:
             line = smooth_path(points)
             painter.setPen(Qt.PenStyle.NoPen)
@@ -157,6 +154,9 @@ class CurveRow(QtWidgets.QWidget):
             painter.setFont(ui_font(10))
             draw_text(painter, plot, tr("Waiting for data…"), qcolor(t.muted),
                       Qt.AlignmentFlag.AlignCenter, shadow=False)
+        if s.threshold is not None and 0 < s.threshold.value <= top:      # above the curve
+            y = plot.bottom() - 2 - s.threshold.value / top * (plot.height() - 5)
+            draw_threshold_line(painter, plot.left() + 2, plot.right() - 2, y)
 
 
 class CurvesPopup(QtWidgets.QFrame):

@@ -56,6 +56,17 @@ def test_threshold_line_in_timeseries():
     assert not has_color_near(panel.render_image(500), "#f2495c", tolerance=90, minimum=20)
 
 
+@pytest.mark.parametrize("panel_type", PANEL_TYPES)
+@pytest.mark.parametrize("active", [True, False])
+def test_threshold_line_on_every_panel_type(panel_type, active):
+    panel = create_panel(PanelConfig("p", "t", panel_type, ["cpu.usage"]), DARK)
+    panel.set_data([make(FULL, color="#0000ff", threshold=ThresholdMark(90, active=active))],
+                   NOW - 300, NOW)
+    assert has_color_near(panel.render_image(400), "#f2495c", tolerance=60, minimum=5)
+    panel.set_data([make(FULL, color="#0000ff")], NOW - 300, NOW)
+    assert not has_color_near(panel.render_image(400), "#f2495c", tolerance=60, minimum=1)
+
+
 def test_alert_frame_when_metric_in_alert():
     panel = create_panel(PanelConfig("p", "t", "stat", ["cpu.usage"]), DARK)
     panel.set_data([make(FULL, color="#0000ff")], NOW - 300, NOW, ["cpu.usage"])

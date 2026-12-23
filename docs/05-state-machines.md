@@ -127,7 +127,7 @@ stateDiagram-v2
 
 | State | Rendering (`IconRenderer`) | Notes |
 |---|---|---|
-| Normal | Background, style layer (graph, bar, gauge or text), label, value, dashed threshold line | Series colors come from `MetricConfig.color` |
+| Normal | Background, style layer (graph, bar, gauge or text), label, value, thin red threshold line | Series colors come from `MetricConfig.color` |
 | Alert, border on | Normal layers plus a red rounded border (`ALERT_COLOR = #f2495c`) | Blinking only if `tray.blink_on_alert`; otherwise the border stays on |
 | Alert, border off | Normal layers | |
 | Paused | Normal layers dimmed, with a pause symbol overlay | The engine thread is stopped; the blink timer is stopped; the graph freezes |

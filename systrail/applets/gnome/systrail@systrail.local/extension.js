@@ -126,6 +126,8 @@ function panelsFromState(state, nowSeconds) {
                 color: m.color,
                 max: finiteOrNull(m.max),
                 threshold: finiteOrNull(m.threshold),
+                // Limit to draw, also when the alert is disabled (absent before 'threshold_line').
+                line: finiteOrNull(m.threshold_line === undefined ? m.threshold : m.threshold_line),
             })),
             alert: !stale && found.some(m => m.alert),
             stale,
@@ -228,16 +230,15 @@ function drawCurves(cr, x, y, w, h, series, showThreshold) {
             cr.stroke();
         }
     }
-    const threshold = series.length ? series[0].threshold : null;
-    if (showThreshold && threshold !== null && threshold > 0 && threshold <= top) {
-        const ty = Math.round(y + h - threshold / top * h) + 0.5;
-        cr.setSourceRGBA(ALERT_RGB[0], ALERT_RGB[1], ALERT_RGB[2], 0.9);
+    for (const {line} of showThreshold ? series.slice(0, 2) : []) {
+        if (line === null || line <= 0 || line > top)
+            continue;
+        const ty = Math.floor(y + h - line / top * h) + 0.5;
+        cr.setSourceRGBA(ALERT_RGB[0], ALERT_RGB[1], ALERT_RGB[2], 1);
         cr.setLineWidth(1);
-        cr.setDash([3, 2], 0);
         cr.moveTo(x, ty);
         cr.lineTo(x + w, ty);
         cr.stroke();
-        cr.setDash([], 0);
     }
 }
 

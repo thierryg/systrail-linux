@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from typing import List, Tuple
 
 from systrail.core.units import format_value
 from systrail.ui.qt import QtCore, QtGui
-from systrail.ui.render import ALERT_COLOR, draw_text, qcolor
+from systrail.ui.render import ALERT_COLOR, THRESHOLD_LINE_W, draw_text, qcolor
 from systrail.ui.series import Series, nice_ceiling, top_details
 from systrail.ui.widgets.base import PanelWidget, ui_font
 
@@ -36,7 +37,7 @@ def bar_top(series: Series, value: float) -> float:
     if series.maximum is not None:
         return float(series.maximum)
     candidates = list(series.details.values()) + [value]
-    if series.threshold is not None:
+    if series.threshold is not None and series.threshold.active:
         candidates.append(series.threshold.value * 1.1)
     return nice_ceiling(max(candidates) * 1.05)
 
@@ -78,8 +79,8 @@ class BarGaugePanel(PanelWidget):
             painter.drawRoundedRect(QtCore.QRectF(bar.left(), bar.top(), bar.width() * ratio,
                                                   bar.height()), 2, 2)
             if series.threshold is not None and 0 < series.threshold.value < top:
-                x = bar.left() + series.threshold.value / top * bar.width()
-                painter.setPen(QtGui.QPen(qcolor(ALERT_COLOR), 2))
+                x = math.floor(bar.left() + series.threshold.value / top * bar.width()) + 0.5
+                painter.setPen(QtGui.QPen(qcolor(ALERT_COLOR), THRESHOLD_LINE_W))
                 painter.drawLine(QtCore.QPointF(x, bar.top() - 2),
                                  QtCore.QPointF(x, bar.bottom() + 2))
             draw_text(painter, QtCore.QRectF(bar.right(), y, value_w, row_h),

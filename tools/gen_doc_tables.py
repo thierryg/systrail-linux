@@ -167,7 +167,7 @@ DESCRIPTIONS: Dict[str, str] = {
     "tray.indicators[].show_value": "Overlay the current value.",
     "tray.icon_size": "Rendering size of the icons in pixels (the panel scales them down).",
     "tray.window_s": "Time window plotted by the `graph` style, in seconds.",
-    "tray.show_threshold": "Draw the threshold as a dashed line in the icon.",
+    "tray.show_threshold": "Draw the threshold as a thin red line in the icon.",
     "tray.blink_on_alert": "Blink the red border of an icon while one of its metrics is firing.",
     "tray.click_action": "Left click on a tray icon: open the dashboard, or toggle the metric curves popup.",
     "tray.curves_metrics": "Metrics of the curves popup, in catalog order; empty = every collected metric. Listed metrics are always collected.",

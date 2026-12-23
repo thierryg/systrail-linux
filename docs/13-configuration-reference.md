@@ -77,7 +77,7 @@ item.
 | `tray.indicators[].show_value` | bool | `true` |  | Overlay the current value. |
 | `tray.icon_size` | int | `64` | 16 … 256 | Rendering size of the icons in pixels (the panel scales them down). |
 | `tray.window_s` | int | `60` | 10 … 3600 | Time window plotted by the `graph` style, in seconds. |
-| `tray.show_threshold` | bool | `true` |  | Draw the threshold as a dashed line in the icon. |
+| `tray.show_threshold` | bool | `true` |  | Draw the threshold as a thin red line in the icon. |
 | `tray.blink_on_alert` | bool | `true` |  | Blink the red border of an icon while one of its metrics is firing. |
 | `tray.click_action` | enum | `"dashboard"` | `dashboard`, `curves` | Left click on a tray icon: open the dashboard, or toggle the metric curves popup. |
 | `tray.curves_metrics` | list of keys | `[]` | catalog keys | Metrics of the curves popup, in catalog order; empty = every collected metric. Listed metrics are always collected. |

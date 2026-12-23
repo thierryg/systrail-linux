@@ -244,6 +244,18 @@ def test_diagnostics_lists_unavailable_metrics(app):
     assert any("root only" in line for line in app.diagnostics())
 
 
+def test_about_shows_license_and_repository(app, monkeypatch):
+    from systrail import APP_COPYRIGHT, APP_URL
+    text = app.about_text()
+    assert "MIT" in text and APP_COPYRIGHT in text and f'href="{APP_URL}"' in text
+    shown = []
+    monkeypatch.setattr("systrail.ui.app.QtWidgets.QMessageBox.about",
+                        lambda *args: shown.append(args[2]))
+    app.windows.open_dashboard()
+    app.windows.dashboard.about_button.click()
+    assert shown == [text]
+
+
 def test_shutdown_removes_state_file(app):
     app.engine.poll_once()
     assert app.state_writer.path.exists()

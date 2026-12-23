@@ -201,7 +201,8 @@ def test_scale_threshold_unit_and_compact():
                                "network.rx": Sample("network.rx", 1234567.0, NOW)}, [], "en", NOW)
     cpu, temp, net = (doc["metrics"][k] for k in ("cpu.usage", "cpu.temperature", "network.rx"))
     assert cpu["unit"] == "percent" and cpu["max"] == 100.0 and cpu["threshold"] == 85
-    assert temp["threshold"] is None
+    assert temp["threshold"] is None and temp["threshold_line"] == 90
+    assert cpu["threshold_line"] == 85
     assert net["max"] is None and net["unit"] == "bytes_per_second"   # autoscale
     assert cpu["compact"] == "12%" and temp["compact"] == "93°" and net["compact"] == "1.2M"
 

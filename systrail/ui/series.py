@@ -24,14 +24,19 @@ Point = Tuple[float, float]
 
 @dataclass(frozen=True)
 class ThresholdMark:
-    """A threshold drawn on a graph: limit value and direction."""
+    """A threshold drawn on a graph: limit value and direction.
+
+    ``active`` is False when the alert of the metric is disabled: the line is still drawn when
+    it falls inside the scale, but it neither stretches the scale nor counts as a breach.
+    """
 
     value: float
     comparator: str = Comparator.ABOVE.value
+    active: bool = True
 
     def breached(self, value: float) -> bool:
-        """Return True when ``value`` is on the wrong side of the limit."""
-        return Comparator(self.comparator).breached(value, self.value)
+        """Return True when ``value`` is on the wrong side of an active limit."""
+        return self.active and Comparator(self.comparator).breached(value, self.value)
 
 
 @dataclass
@@ -101,12 +106,10 @@ def window_points(history: "History", key: str, start: float) -> List[Point]:
     return [(s.timestamp, s.value) for s in history.samples(key) if s.timestamp >= start]
 
 
-def threshold_of(config: "AppConfig", key: str) -> Optional[ThresholdMark]:
-    """The enabled threshold of ``key`` in ``config``, or None."""
-    metric = config.metric(key)
-    if not metric.threshold.enabled:
-        return None
-    return ThresholdMark(metric.threshold.value, metric.threshold.comparator)
+def threshold_of(config: "AppConfig", key: str) -> ThresholdMark:
+    """The threshold of ``key`` in ``config`` (inactive when its alert is disabled)."""
+    threshold = config.metric(key).threshold
+    return ThresholdMark(threshold.value, threshold.comparator, threshold.enabled)
 
 
 def build_series(history: "History", config: "AppConfig", key: str, start: float,
@@ -164,8 +167,8 @@ def scale_max(series: Sequence[Series], include_threshold: bool = True) -> float
     """Top of the vertical scale shared by ``series``.
 
     Fixed-range metrics (percent, temperatures) use their catalog maximum; autoscaled metrics
-    use a nice ceiling of the observed maximum, with headroom for the threshold line when it is
-    drawn so that the line stays visible.
+    use a nice ceiling of the observed maximum, with headroom for the line of an active threshold
+    when it is drawn so that the line stays visible.
     """
     fixed = [s.maximum for s in series if s.maximum is not None]
     if fixed and len(fixed) == len(series):
@@ -175,7 +178,7 @@ def scale_max(series: Sequence[Series], include_threshold: bool = True) -> float
         peak = s.peak
         if peak is not None:
             top = max(top, peak)
-        if include_threshold and s.threshold is not None:
+        if include_threshold and s.threshold is not None and s.threshold.active:
             top = max(top, s.threshold.value * 1.1)
     for s in series:
         if s.maximum is not None:

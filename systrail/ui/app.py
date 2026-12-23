@@ -33,7 +33,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from systrail import APP_ID, APP_NAME, __version__
+from systrail import APP_COPYRIGHT, APP_ID, APP_LICENSE, APP_NAME, APP_URL, __version__
 from systrail.config.schema import AppConfig, DashboardConfig
 from systrail.core.bus import EventBus, Topic
 from systrail.core.engine import MonitorEngine
@@ -138,7 +138,7 @@ class WindowManager:
             a = self.app
             self.dashboard = DashboardWindow(a.config, a.history, now=a.clock_time,
                                              alert_keys=a.tracker.keys,
-                                             on_change=a.save_dashboard)
+                                             on_change=a.save_dashboard, on_about=a.about)
             self.dashboard.setWindowIcon(app_icon())
         self._raise(self.dashboard)
         self.dashboard.refresh(force=True)
@@ -514,7 +514,8 @@ class SysTrailApp(QtCore.QObject):
         lines.extend(f"{', '.join(keys)}: {reason}" for reason, keys in reasons.items())
         return lines
 
-    def about(self) -> None:
+    def about_text(self) -> str:
+        """Rich text of the About box: version, license, repository, paths and diagnostics."""
         details = self.diagnostics()
         summary = tr("Linux system tray monitor: live metrics, thresholds and alerts, "
                      "hardware inventory, kernel and system logs.")
@@ -522,12 +523,16 @@ class SysTrailApp(QtCore.QObject):
                 f"<p>{binding_info()} · Python {sys.version.split()[0]}<br>"
                 f"{tr('Configuration')}: {self.store.path}<br>"
                 f"{tr('State file')}: {self.state_writer.path}</p>"
-                "<p>MIT License</p>")
+                f"<p>{tr('License')}: {APP_LICENSE}<br>{APP_COPYRIGHT}<br>"
+                f"{tr('Git repository')}: <a href=\"{APP_URL}\">{APP_URL}</a></p>")
         if details:
             from html import escape
             text += (f"<p><b>{tr('Diagnostics')}</b><br>"
                      + "<br>".join(escape(line) for line in details[:12]) + "</p>")
-        QtWidgets.QMessageBox.about(None, tr("About {app}", app=APP_NAME), text)
+        return text
+
+    def about(self) -> None:
+        QtWidgets.QMessageBox.about(None, tr("About {app}", app=APP_NAME), self.about_text())
 
 
 def _install_signal_handlers(qapp: "QtWidgets.QApplication") -> "QtCore.QTimer":

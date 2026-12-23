@@ -71,6 +71,10 @@ def test_scale_max_fixed_and_autoscaled():
     assert scale_max([auto]) == 1000.0
     with_threshold = s([(1, 10.0)], unit=Unit.COUNT, maximum=None, threshold=ThresholdMark(500))
     assert scale_max([with_threshold]) >= 550
+    disabled = s([(1, 10.0)], unit=Unit.COUNT, maximum=None,
+                 threshold=ThresholdMark(500, active=False))
+    assert scale_max([disabled]) < 50                    # a disabled alert keeps the scale
+    assert not s([(1, 95.0)], threshold=ThresholdMark(90, active=False)).in_breach
     assert scale_max([s([], unit=Unit.COUNT, maximum=None)]) == 1.0
 
 
@@ -99,12 +103,12 @@ def test_build_series_uses_config_color_and_threshold():
     assert series.unit is Unit.PERCENT
 
 
-def test_build_series_without_threshold_and_with_details():
+def test_build_series_with_disabled_threshold_and_details():
     config = AppConfig()
     config.metric("filesystem.usage").threshold.enabled = False
     history = make_history(["filesystem.usage"], points=3)
     series = build_series(history, config, "filesystem.usage", 0)
-    assert series.threshold is None
+    assert series.threshold == ThresholdMark(90, ">", active=False)
     assert set(series.details) == {"a", "b"}
 
 

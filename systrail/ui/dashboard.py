@@ -151,7 +151,8 @@ class DashboardWindow(QtWidgets.QWidget):
                  now: Optional[Callable[[], float]] = None,
                  alert_keys: Optional[Callable[[], List[str]]] = None,
                  on_change: Optional[Callable[[DashboardConfig], None]] = None,
-                 parent: object = None, log_fs: Optional[SysFS] = None) -> None:
+                 parent: object = None, log_fs: Optional[SysFS] = None,
+                 on_about: Optional[Callable[[], None]] = None) -> None:
         super().__init__(parent)
         self.setObjectName("SysTrailWindow")
         self.setWindowFlag(Qt.WindowType.Window, True)
@@ -160,6 +161,7 @@ class DashboardWindow(QtWidgets.QWidget):
         self._now = now or time.time
         self._alert_keys = alert_keys or (lambda: [])
         self._on_change = on_change
+        self._on_about = on_about
         self.model = DashboardModel(self._config.dashboard)
         self.panels: List[PanelWidget] = []
         self._log_fs = log_fs
@@ -203,6 +205,10 @@ class DashboardWindow(QtWidgets.QWidget):
         self.range = QtWidgets.QComboBox()
         self.range.currentIndexChanged.connect(self._range_changed)
         bar.addWidget(self.range)
+        self.about_button = QtWidgets.QToolButton()
+        self.about_button.setText("ⓘ")
+        self.about_button.clicked.connect(lambda _checked=False: self._on_about())
+        bar.addWidget(self.about_button).setVisible(self._on_about is not None)
         layout.addWidget(bar)
         tabs_row = QtWidgets.QHBoxLayout()
         tabs_row.setContentsMargins(8, 4, 8, 0)
@@ -251,6 +257,7 @@ class DashboardWindow(QtWidgets.QWidget):
         self.add_button.setText("＋ " + tr("Add panel"))
         self.edit_button.setText(tr("Edit dashboard"))
         self.add_tab_button.setToolTip(tr("Add tab"))
+        self.about_button.setToolTip(tr("About {app}", app=APP_NAME))
         self._fill_tabs()
         self.columns.setSuffix(" " + tr("columns"))
         self._fill_ranges()

@@ -1,7 +1,8 @@
 """Gauge panel: one 240 degree arc per metric, colored by threshold state.
 
 Like Grafana's gauge, a thin outer band shows the threshold zones (green on the safe side, red
-beyond) and the value arc turns red once the threshold is breached.
+beyond) and the value arc turns red once the threshold is breached. A thin red line across the arc
+marks the threshold itself, also when its alert is disabled (no zones then).
 """
 
 from __future__ import annotations
@@ -10,7 +11,8 @@ import math
 
 from systrail.core.units import format_value
 from systrail.ui.qt import QtCore, QtGui
-from systrail.ui.render import ALERT_COLOR, draw_text, fit_font, qcolor, solid_pen
+from systrail.ui.render import (ALERT_COLOR, THRESHOLD_LINE_W, draw_text, fit_font, qcolor,
+                                solid_pen)
 from systrail.ui.series import Series, scale_max
 from systrail.ui.widgets.base import PanelWidget, ui_font
 
@@ -53,7 +55,7 @@ class GaugePanel(PanelWidget):
         th = series.threshold
         offset = thickness / 2 + band / 2 + 1.5
         outer = ring.adjusted(-offset, -offset, offset, offset)
-        if th is not None and 0 < th.value < top:
+        if th is not None and th.active and 0 < th.value < top:
             split = SPAN_DEG * th.value / top
             safe, bad = _flat(qcolor(t.ok), band), _flat(qcolor(ALERT_COLOR), band)
             first, second = (safe, bad) if th.comparator == ">" else (bad, safe)
@@ -66,6 +68,16 @@ class GaugePanel(PanelWidget):
         color = ALERT_COLOR if series.in_breach else series.color
         painter.setPen(_flat(qcolor(color), thickness))
         painter.drawArc(ring, START_DEG * 16, -int(SPAN_DEG * 16 * ratio))
+        if th is not None and 0 < th.value < top:
+            angle = math.radians(START_DEG - SPAN_DEG * th.value / top)
+            center, half = ring.center(), ring.width() / 2
+            inside, outside = half - thickness / 2, half + thickness / 2 + band + 1.5
+            painter.setPen(_flat(qcolor(ALERT_COLOR), THRESHOLD_LINE_W))
+            painter.drawLine(
+                QtCore.QPointF(center.x() + inside * math.cos(angle),
+                               center.y() - inside * math.sin(angle)),
+                QtCore.QPointF(center.x() + outside * math.cos(angle),
+                               center.y() - outside * math.sin(angle)))
         text = format_value(value, series.unit) if value is not None else "—"
         inner = ring.adjusted(thickness, thickness, -thickness, -thickness)
         painter.setFont(fit_font(text, inner.width() * 0.95, inner.height() * 0.34))

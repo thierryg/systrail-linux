@@ -1,8 +1,8 @@
 """Time series panel: axes, grid, smooth lines with gradient fill, threshold and legend.
 
 Mirrors Grafana's default time series visualization: value axis on the left with formatted
-units, time axis at the bottom, dashed threshold line with a shaded "bad" region, a legend
-table (last / min / max) and a hover crosshair showing the values at the cursor time.
+units, time axis at the bottom, thin red threshold lines with a shaded "bad" region, a
+legend table (last / min / max) and a hover crosshair showing the values at the cursor time.
 """
 
 from __future__ import annotations
@@ -13,8 +13,8 @@ from typing import List, Optional, Tuple
 from systrail.core.units import format_value
 from systrail.i18n import tr
 from systrail.ui.qt import QtCore, QtGui
-from systrail.ui.render import (ALERT_COLOR, area_path, dashed_pen, draw_text, map_points,
-                                qcolor, smooth_path, solid_pen, vertical_gradient)
+from systrail.ui.render import (ALERT_COLOR, area_path, draw_text, draw_threshold_line,
+                                map_points, qcolor, smooth_path, solid_pen, vertical_gradient)
 from systrail.ui.series import Series, axis_ticks, is_binary, scale_max, time_ticks
 from systrail.ui.widgets.base import PANEL_H, PanelWidget, ui_font
 
@@ -107,7 +107,7 @@ class TimeseriesPanel(PanelWidget):
                 continue                                  # label would be clipped
             draw_text(painter, QtCore.QRectF(x - 40, plot.bottom() + 2, 80, TIME_AXIS_H - 2),
                       label, qcolor(t.muted), Qt.AlignmentFlag.AlignCenter, shadow=False)
-        self._paint_thresholds(painter, plot, top)
+        self._paint_breach_zone(painter, plot, top)
         painter.save()
         painter.setClipRect(plot.adjusted(-2, -2, 2, 2))
         for series in self.series:
@@ -128,27 +128,33 @@ class TimeseriesPanel(PanelWidget):
             painter.setPen(solid_pen(qcolor(series.color), 1.8))
             painter.drawPath(line)
         painter.restore()
+        self._paint_thresholds(painter, plot, top)
         self._paint_legend(painter, QtCore.QRectF(rect.left() + 4, plot.bottom() + TIME_AXIS_H + 4,
                                                   rect.width() - 8, legend_h - 4))
         if self.hover_x is not None:
             self._paint_crosshair(painter, plot, top)
 
-    def _paint_thresholds(self, painter: "QtGui.QPainter", plot: "QtCore.QRectF",
-                          top: float) -> None:
-        drawn = set()
+    def _paint_breach_zone(self, painter: "QtGui.QPainter", plot: "QtCore.QRectF",
+                           top: float) -> None:
+        """Tint the alert region of the first active threshold (below the curves)."""
         for series in self.series:
             th = series.threshold
-            if th is None or th.value in drawn or not 0 < th.value <= top:
+            if th is None or not th.active or not 0 < th.value <= top:
                 continue
             y = plot.bottom() - th.value / top * plot.height()
-            if not drawn:                                 # shade the region of the first one
-                region = (QtCore.QRectF(plot.left(), plot.top(), plot.width(), y - plot.top())
-                          if th.comparator == ">" else
-                          QtCore.QRectF(plot.left(), y, plot.width(), plot.bottom() - y))
-                painter.fillRect(region, qcolor(ALERT_COLOR, 22))
-            drawn.add(th.value)
-            painter.setPen(dashed_pen(ALERT_COLOR, 1.6))
-            painter.drawLine(QtCore.QPointF(plot.left(), y), QtCore.QPointF(plot.right(), y))
+            region = (QtCore.QRectF(plot.left(), plot.top(), plot.width(), y - plot.top())
+                      if th.comparator == ">" else
+                      QtCore.QRectF(plot.left(), y, plot.width(), plot.bottom() - y))
+            painter.fillRect(region, qcolor(ALERT_COLOR, 22))
+            return
+
+    def _paint_thresholds(self, painter: "QtGui.QPainter", plot: "QtCore.QRectF",
+                          top: float) -> None:
+        """One thin red line per distinct threshold, above the curves."""
+        for value in {s.threshold.value for s in self.series if s.threshold is not None}:
+            if 0 < value <= top:
+                draw_threshold_line(painter, plot.left(), plot.right(),
+                                    plot.bottom() - value / top * plot.height())
 
     def _paint_legend(self, painter: "QtGui.QPainter", rect: "QtCore.QRectF") -> None:
         t = self.theme

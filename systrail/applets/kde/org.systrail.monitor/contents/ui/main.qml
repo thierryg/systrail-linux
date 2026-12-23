@@ -68,7 +68,10 @@ PlasmoidItem {
                 series.push({
                     values: (found[j].history || []).map(finite),
                     color: found[j].color, max: finite(found[j].max),
-                    threshold: finite(found[j].threshold)
+                    threshold: finite(found[j].threshold),
+                    // limit to draw, also when the alert is disabled
+                    line: finite(found[j].threshold_line === undefined
+                                 ? found[j].threshold : found[j].threshold_line)
                 })
             }
             out.push({
@@ -215,16 +218,16 @@ PlasmoidItem {
                     ctx.stroke()
                 }
             }
-            var t = panel.series[0].threshold
-            if (showThreshold && t !== null && t > 0 && t <= top) {
-                var ty = Math.round(plotTop + ph - t / top * ph) + 0.5
-                ctx.strokeStyle = withAlpha(alertColor, 0.9)
+            for (var n = 0; showThreshold && n < Math.min(2, panel.series.length); n++) {
+                var t = panel.series[n].line
+                if (t === null || t <= 0 || t > top)
+                    continue
+                var ty = Math.floor(plotTop + ph - t / top * ph) + 0.5
+                ctx.strokeStyle = alertColor
                 ctx.lineWidth = 1
                 ctx.beginPath()
-                for (var dx = px; dx < px + pw; dx += 5) {    // dashed (no setLineDash)
-                    ctx.moveTo(dx, ty)
-                    ctx.lineTo(Math.min(dx + 3, px + pw), ty)
-                }
+                ctx.moveTo(px, ty)
+                ctx.lineTo(px + pw, ty)
                 ctx.stroke()
             }
         }

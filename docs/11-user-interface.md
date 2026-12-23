@@ -42,7 +42,7 @@ flowchart LR
 
      | Style | Drawing |
      |---|---|
-     | `graph` | Label at the top left, smooth line (`smooth_path`, quadratic curves through the midpoints) with a vertical gradient area fill (`area_path`, `vertical_gradient`), dashed threshold line, current value(s) in large bold text fitted to the free space (`fit_font`) |
+     | `graph` | Label at the top left, smooth line (`smooth_path`, quadratic curves through the midpoints) with a vertical gradient area fill (`area_path`, `vertical_gradient`), thin red threshold line, current value(s) in large bold text fitted to the free space (`fit_font`) |
      | `bar` | One vertical level bar per series, threshold tick, value next to the bars |
      | `gauge` | 270° ring with the value arc in the metric color (red when breached), threshold tick, value in the center and label below |
      | `text` | Label and value(s) only, as large as possible |
@@ -78,6 +78,9 @@ because Qt refuses to show an icon-less tray item.
 monitoring** or **Resume monitoring**, **About SysTrail**, **Quit**. The menu is rebuilt when
 the configuration or the language changes.
 
+**About SysTrail** (also the **ⓘ** button of the dashboard toolbar) shows the version, the license,
+the address of the Git repository, the configuration and state file paths and the diagnostics.
+
 | Activation | Action |
 |---|---|
 | Left click (`Trigger`) | Open or raise the dashboard, or toggle the metric curves popup when `tray.click_action` is `curves` |
@@ -97,7 +100,7 @@ Optional view of every metric as a curve, directly from the tray (`systrail/ui/p
 
 - `CurvesPopup` is a frameless `Qt.Popup` window: one `CurveRow` per metric with its color
   swatch, label, current value (red when breaching), a sparkline (smooth line, gradient fill,
-  dashed threshold line) over `tray.curves_window_s`, and min/max. It closes on Escape, on a
+  thin red threshold line) over `tray.curves_window_s`, and min/max. It closes on Escape, on a
   click outside, or from its **Dashboard** and **⚙** (settings) buttons.
 - Metrics: `curve_keys()` returns `tray.curves_metrics` in catalog order, or every collected
   metric when the list is empty, minus the metrics this machine cannot produce. The height
@@ -144,7 +147,7 @@ into a `QImage` without a window, which the tests and the screenshot generator u
 
 | Type | Class | Content |
 |---|---|---|
-| `timeseries` | `TimeseriesPanel` | Y axis with round ticks (`axis_ticks`), time axis with clock labels (`time_ticks`), smooth lines with gradient fill, dashed threshold lines with a tinted breach zone, legend table with last, min and max. A crosshair shows the values under the mouse (`hover_time`, `hover_values`) |
+| `timeseries` | `TimeseriesPanel` | Y axis with round ticks (`axis_ticks`), time axis with clock labels (`time_ticks`), smooth lines with gradient fill, thin red threshold lines (`draw_threshold_line`; also for a disabled alert, when the limit is inside the scale) with a tinted breach zone for active alerts, legend table with last, min and max. A crosshair shows the values under the mouse (`hover_time`, `hover_values`) |
 | `gauge` | `GaugePanel` | Arc gauge with the value in the metric color, green track up to the threshold and red beyond, min and max labels |
 | `stat` | `StatPanel` | Large current value per metric with the change over the range (`▲ 0.3 W`) and a sparkline |
 | `bargauge` | `BarGaugePanel` | One horizontal bar per metric or per detail entry (for example each mount point of `filesystem.usage`), sorted, with the threshold marker |

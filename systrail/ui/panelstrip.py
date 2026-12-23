@@ -9,7 +9,7 @@ the PNG.
 The input is the state document (see :mod:`systrail.ui.statefile`), not the live engine, so
 the command needs no running collector: it is a pure view, like the other applets. One mini
 panel per enabled indicator, left to right: dark rounded background, gradient-filled smooth
-curve of the first metric (the second metric as a second line), dashed red threshold line,
+curve of the first metric (the second metric as a second line), thin red threshold line,
 label at the top left, current value at the top right, red border when in alert. A missing or
 stale document draws greyed panels with "—".
 """
@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
 from systrail.ui.qt import QtCore, QtGui
-from systrail.ui.render import (ALERT_COLOR, antialias, area_path, dashed_pen, draw_text,
+from systrail.ui.render import (ALERT_COLOR, antialias, area_path, draw_text, draw_threshold_line,
                                 fit_font, new_image, qcolor, smooth_path, solid_pen,
                                 vertical_gradient)
 from systrail.ui.series import nice_ceiling
@@ -45,7 +45,8 @@ class MiniSeries:
     values: List[Optional[float]] = field(default_factory=list)
     color: str = "#3b82f6"
     maximum: Optional[float] = None
-    threshold: Optional[float] = None
+    threshold: Optional[float] = None          # active limit: kept inside the scale
+    line: Optional[float] = None               # limit to draw, also when the alert is disabled
 
 
 @dataclass
@@ -94,7 +95,8 @@ def panels_from_state(state: Optional[Mapping[str, Any]], now: Optional[float] =
                  if isinstance(metrics.get(k), Mapping)]
         series = [MiniSeries(values=[_number(v) for v in m.get("history") or []],
                              color=str(m.get("color") or "#3b82f6"),
-                             maximum=_number(m.get("max")), threshold=_number(m.get("threshold")))
+                             maximum=_number(m.get("max")), threshold=_number(m.get("threshold")),
+                             line=_number(m.get("threshold_line", m.get("threshold"))))
                   for m in found[:2]]
         first = found[0] if found else {}
         value = str(first.get("compact") or first.get("text") or "–")
@@ -199,11 +201,10 @@ class PanelStripRenderer:
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.setPen(solid_pen(qcolor(s.color), line_w))
                 painter.drawPath(line)
-        threshold = series[0].threshold if series else None
-        if self.show_threshold and threshold is not None and 0 < threshold <= top:
-            y = plot.bottom() - threshold / top * plot.height()
-            painter.setPen(dashed_pen(ALERT_COLOR, max(1.0, plot.height() * 0.06)))
-            painter.drawLine(QtCore.QPointF(plot.left(), y), QtCore.QPointF(plot.right(), y))
+        for s in series[:2] if self.show_threshold else ():
+            if s.line is not None and 0 < s.line <= top:
+                draw_threshold_line(painter, plot.left(), plot.right(),
+                                    plot.bottom() - s.line / top * plot.height())
 
     def _texts(self, painter: "QtGui.QPainter", inner: "QtCore.QRectF", text_h: float,
                panel: MiniPanel) -> None:

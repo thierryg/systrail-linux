@@ -99,12 +99,13 @@ Format (`STATE_VERSION = 2`, built by the pure function `build_state()`):
   "metrics": {
     "cpu.usage": {"value": 16.2, "text": "16 %", "compact": "16%", "short": "CPU",
                   "label": "CPU usage", "color": "#3b82f6", "alert": false,
-                  "unit": "percent", "max": 100.0, "threshold": 85,
+                  "unit": "percent", "max": 100.0, "threshold": 85, "threshold_line": 85,
                   "history": [13.3, 12, 10.6, null, 14.6, 16.2],
                   "min_text": "11 %", "max_text": "20 %"},
     "cpu.temperature": {"value": 93.0, "text": "93 °C", "compact": "93°", "short": "TMP",
                         "label": "CPU temperature", "color": "#ef4444", "alert": true,
-                        "unit": "celsius", "max": 110.0, "threshold": 90, "history": [...]}
+                        "unit": "celsius", "max": 110.0, "threshold": 90,
+                        "threshold_line": 90, "history": [...]}
   },
   "indicators": [{"id": "cpu", "label": "CPU", "metrics": ["cpu.usage"], "style": "graph",
                   "enabled": true, "show_value": true}],
@@ -123,6 +124,7 @@ Version 2 only **adds** keys to version 1, so a version 1 reader keeps working:
 | `metrics.*.unit` | Catalog unit (`percent`, `bytes_per_second`, ...) |
 | `metrics.*.max` | Fixed scale maximum of the catalog, `null` = autoscale |
 | `metrics.*.threshold` | Threshold value when the threshold is enabled, else `null` |
+| `metrics.*.threshold_line` | Threshold value even when its alert is disabled: height of the red line, drawn only inside the scale |
 | `metrics.*.history` | At most 60 values over `window` seconds, oldest first, `null` for gaps |
 | `metrics.*.min_text`, `max_text` | Formatted minimum and maximum of the window |
 | `indicators[].style`, `enabled`, `show_value` | Indicator settings (only enabled indicators are listed, so `enabled` is always `true`) |
@@ -157,7 +159,7 @@ state file: they compute nothing and need no privileges.
 size), CPU temperature in alert.*
 
 Each mini panel has a dark rounded background, the gradient-filled smooth curve of the first
-metric (the second metric of the indicator as a second line), the dashed red threshold line,
+metric (the second metric of the indicator as a second line), the thin red threshold line,
 the label at the top left and the current value at the top right. A metric in alert turns the
 value red and draws a red border that blinks when `tray.blink_on_alert` is set. Stale data
 (SysTrail stopped) greys the panels and shows "—". The width of a panel is

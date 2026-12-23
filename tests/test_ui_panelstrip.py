@@ -15,7 +15,7 @@ import pytest  # noqa: E402
 from systrail.config.schema import AppConfig  # noqa: E402
 from systrail.core.history import History  # noqa: E402
 from systrail.core.model import Sample  # noqa: E402
-from systrail.ui.panelstrip import (GAP, MiniSeries, PanelStripRenderer,  # noqa: E402
+from systrail.ui.panelstrip import (GAP, MiniPanel, MiniSeries, PanelStripRenderer,  # noqa: E402
                                     curve_segments, is_stale, panel_scale, panels_from_state,
                                     render_state)
 from systrail.ui.qt import QtCore, QtGui  # noqa: E402
@@ -82,6 +82,16 @@ def test_panel_scale():
     assert panel_scale([MiniSeries([None])]) == 1.0
     mixed = [MiniSeries([10.0], maximum=100.0), MiniSeries([300.0])]
     assert panel_scale(mixed) == 500.0                  # one autoscaled series: autoscale
+
+
+def test_disabled_threshold_drawn_without_stretching_the_scale():
+    def red_rows(line):
+        panel = MiniPanel("", "", [MiniSeries([1.0, 1.0], "#0000ff", 100.0, None, line)])
+        image = PanelStripRenderer().render([panel], 56, 26)
+        return [y for y in range(26) if pixel(image, 28, y).red() > 200]
+    assert len(red_rows(60.0)) == 1                     # one pixel thin
+    assert red_rows(None) == [] and red_rows(150.0) == []
+    assert panel_scale([MiniSeries([3.0], line=40.0)]) == 5.0
 
 
 def test_curve_segments_split_at_gaps():

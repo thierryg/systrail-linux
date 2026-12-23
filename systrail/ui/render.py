@@ -10,7 +10,7 @@ dashboard panels look alike.
 Styles (Strategy pattern, one method per style, selected through ``_STYLES``):
 
 ``graph``  time series of the window, smooth line and vertical gradient fill, two series for
-           two-metric indicators, dashed threshold line, value overlay and tiny label;
+           two-metric indicators, thin red threshold line, value overlay and tiny label;
 ``bar``    vertical level bar(s) with a threshold tick;
 ``gauge``  270 degree ring from 0 to the scale maximum, red past the threshold;
 ``text``   the value only, as large as possible.
@@ -32,6 +32,8 @@ Qt = QtCore.Qt
 #: Grafana red, used for threshold lines and alert borders whatever the metric color.
 ALERT_COLOR = "#f2495c"
 PAUSED_COLOR = "#8e9297"
+#: Width of the threshold line on every graph, in logical pixels.
+THRESHOLD_LINE_W = 1.0
 
 
 # --- shared painting helpers ------------------------------------------------------------------
@@ -132,12 +134,19 @@ def draw_text(painter: "QtGui.QPainter", rect: "QtCore.QRectF", text: str, color
     painter.drawText(rect, flags, text)
 
 
-def dashed_pen(color: str, width: float, alpha: int = 255) -> "QtGui.QPen":
-    pen = QtGui.QPen(qcolor(color, alpha))
+def draw_threshold_line(painter: "QtGui.QPainter", left: float, right: float, y: float,
+                        width: float = THRESHOLD_LINE_W) -> None:
+    """Thin solid red horizontal line at the threshold height.
+
+    A 1 px line is centered on a pixel row, otherwise antialiasing spreads it over two rows.
+    """
+    if width <= 1.0:
+        y = math.floor(y) + 0.5
+    pen = QtGui.QPen(qcolor(ALERT_COLOR))
     pen.setWidthF(width)
-    pen.setStyle(Qt.PenStyle.DashLine)
     pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-    return pen
+    painter.setPen(pen)
+    painter.drawLine(QtCore.QPointF(left, y), QtCore.QPointF(right, y))
 
 
 def solid_pen(color: "QtGui.QColor", width: float) -> "QtGui.QPen":
@@ -227,6 +236,11 @@ class IconRenderer:
     @staticmethod
     def _radius(rect: "QtCore.QRectF") -> float:
         return rect.width() * 0.14
+
+    @staticmethod
+    def _threshold_width(rect: "QtCore.QRectF") -> float:
+        """The tray scales the icon down: keep the line visible once it is about 22 px wide."""
+        return max(THRESHOLD_LINE_W, rect.width() * 0.03)
 
     def _background(self, painter: "QtGui.QPainter", rect: "QtCore.QRectF",
                     model: IconModel) -> None:
@@ -321,12 +335,11 @@ class IconRenderer:
             painter.setPen(solid_pen(qcolor(series.color), line_w))
             painter.drawPath(line)
         if model.show_threshold:
-            for series in model.series[:1]:
+            for series in model.series[:2]:
                 if series.threshold is not None and 0 < series.threshold.value <= top:
                     y = plot.bottom() - series.threshold.value / top * plot.height()
-                    painter.setPen(dashed_pen(ALERT_COLOR, max(1.0, rect.width() * 0.03)))
-                    painter.drawLine(QtCore.QPointF(plot.left(), y),
-                                     QtCore.QPointF(plot.right(), y))
+                    draw_threshold_line(painter, plot.left(), plot.right(), y,
+                                        self._threshold_width(rect))
         self._label(painter, rect, model)
         self._values(painter, plot, model, 0.55)
 
@@ -361,9 +374,8 @@ class IconRenderer:
             if model.show_threshold and series.threshold is not None \
                     and 0 < series.threshold.value <= top:
                 y = bar.bottom() - series.threshold.value / top * bar.height()
-                painter.setPen(solid_pen(qcolor(ALERT_COLOR), max(1.5, rect.width() * 0.04)))
-                painter.drawLine(QtCore.QPointF(bar.left() - 2, y),
-                                 QtCore.QPointF(bar.right() + 2, y))
+                draw_threshold_line(painter, bar.left() - 2, bar.right() + 2, y,
+                                    self._threshold_width(rect))
         self._label(painter, rect, model)
         value_rect = QtCore.QRectF(area.left() + area.width() * 0.46, area.top(),
                                    area.width() * 0.54, area.height())
@@ -396,7 +408,7 @@ class IconRenderer:
                 angle = math.radians(225 - 270 * series.threshold.value / top)
                 c = ring.center()
                 r_in, r_out = ring.width() / 2 - pen_w * 0.7, ring.width() / 2 + pen_w * 0.7
-                painter.setPen(solid_pen(qcolor(ALERT_COLOR), max(1.5, side * 0.04)))
+                painter.setPen(solid_pen(qcolor(ALERT_COLOR), self._threshold_width(rect)))
                 painter.drawLine(
                     QtCore.QPointF(c.x() + r_in * math.cos(angle), c.y() - r_in * math.sin(angle)),
                     QtCore.QPointF(c.x() + r_out * math.cos(angle),

@@ -1,12 +1,12 @@
-"""Stat panel: big value, sparkline of the window and the change since its start."""
+"""Stat panel: big value, sparkline with its threshold line and the change since its start."""
 
 from __future__ import annotations
 
 from systrail.core.model import Unit
 from systrail.core.units import format_value
 from systrail.ui.qt import QtCore, QtGui
-from systrail.ui.render import (ALERT_COLOR, area_path, draw_text, fit_font, map_points, qcolor,
-                                smooth_path, solid_pen, vertical_gradient)
+from systrail.ui.render import (ALERT_COLOR, area_path, draw_text, draw_threshold_line, fit_font,
+                                map_points, qcolor, smooth_path, solid_pen, vertical_gradient)
 from systrail.ui.series import Series, scale_max
 from systrail.ui.widgets.base import PanelWidget, ui_font
 
@@ -45,7 +45,8 @@ class StatPanel(PanelWidget):
         color = ALERT_COLOR if series.in_breach else series.color
         spark = QtCore.QRectF(rect.left(), rect.top() + rect.height() * 0.5, rect.width(),
                               rect.height() * 0.5)
-        pts = map_points(series.points, self.start, self.end, scale_max([series]), spark)
+        top = scale_max([series])
+        pts = map_points(series.points, self.start, self.end, top, spark)
         if len(pts) >= 2:
             line = smooth_path(pts)
             painter.setPen(Qt.PenStyle.NoPen)
@@ -55,6 +56,9 @@ class StatPanel(PanelWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(solid_pen(qcolor(color), 1.6))
             painter.drawPath(line)
+        if series.threshold is not None and 0 < series.threshold.value <= top:
+            draw_threshold_line(painter, spark.left(), spark.right(),
+                                spark.bottom() - series.threshold.value / top * spark.height())
         painter.setFont(ui_font(11))
         draw_text(painter, QtCore.QRectF(rect.left(), rect.top(), rect.width(), 16),
                   series.label, qcolor(t.muted), Qt.AlignmentFlag.AlignCenter, shadow=False)

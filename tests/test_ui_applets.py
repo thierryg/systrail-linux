@@ -143,7 +143,7 @@ def test_gnome_shared_blocks_are_identical():
 def test_gnome_extension_features():
     text = GNOME_MODERN.read_text(encoding="utf-8")
     for needle in ("St.DrawingArea", "monitor_directory", "applet.json", "'gnome'",
-                   "FALLBACK_POLL_SECONDS = 1", "setDash", "LinearGradient",
+                   "FALLBACK_POLL_SECONDS = 1", "threshold_line", "LinearGradient",
                    "['systrail', command]", "MENU_CURVE_WIDTH = 220", "MENU_CURVE_HEIGHT = 48"):
         assert needle in text, needle
     assert "import Cairo from 'cairo'" in text
